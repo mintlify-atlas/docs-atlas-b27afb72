@@ -1,0 +1,262 @@
+---
+title: "API Authentication"
+description: "How to authenticate with the SigNoz API using session tokens or API keys."
+---
+
+The SigNoz API supports two authentication mechanisms: session tokens (suitable for interactive use) and API keys attached to service accounts (suitable for automation and CI/CD).
+
+## Session tokens
+
+Session tokens are obtained by logging in with an email and password, or through an SSO provider. They expire and can be refreshed using a refresh token.
+
+### Log in with email and password
+
+<Note>
+This endpoint does not require prior authentication. It is the starting point for obtaining an access token.
+</Note>
+
+`POST /api/v2/sessions/email_password`
+
+#### Request body
+
+<ParamField body="email" type="string" required>
+  The user's email address.
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  The user's password.
+</ParamField>
+
+<ParamField body="orgId" type="string">
+  The organization ID. Required when the email belongs to multiple organizations.
+</ParamField>
+
+#### Response
+
+<ResponseField name="accessToken" type="string">
+  Short-lived JWT used to authenticate API requests. Pass this in the `Authorization: Bearer <token>` header.
+</ResponseField>
+
+<ResponseField name="refreshToken" type="string">
+  Long-lived token used to obtain a new `accessToken` without re-authenticating.
+</ResponseField>
+
+<ResponseField name="expiresIn" type="integer">
+  Seconds until the `accessToken` expires.
+</ResponseField>
+
+<ResponseField name="tokenType" type="string">
+  Always `"Bearer"`.
+</ResponseField>
+
+<CodeGroup>
+
+```bash cURL
+curl -X POST https://<your-signoz-host>/api/v2/sessions/email_password \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "user@example.com",
+    "password": "your-password"
+  }'
+```
+
+```python Python
+import requests
+
+resp = requests.post(
+    "https://<your-signoz-host>/api/v2/sessions/email_password",
+    json={"email": "user@example.com", "password": "your-password"},
+)
+token = resp.json()["data"]["accessToken"]
+```
+
+</CodeGroup>
+
+```json
+{
+  "status": "success",
+  "data": {
+    "accessToken": "eyJhbGciOiJIUzI1NiIs...",
+    "refreshToken": "eyJhbGciOiJIUzI1NiIs...",
+    "expiresIn": 3600,
+    "tokenType": "Bearer"
+  }
+}
+```
+
+### Using the access token
+
+Include the token in the `Authorization` header for all subsequent requests:
+
+```bash
+curl https://<your-signoz-host>/api/v5/query_range \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIs..." \
+  -H "Content-Type: application/json" \
+  -d '{ ... }'
+```
+
+### Refresh the access token
+
+`POST /api/v2/sessions/rotate`
+
+Exchange a refresh token for a new access token and refresh token pair. The old refresh token is invalidated.
+
+<ParamField body="refreshToken" type="string" required>
+  The refresh token from the previous login or rotation response.
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v2/sessions/rotate \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken": "eyJhbGciOiJIUzI1NiIs..."}'
+```
+
+### Log out
+
+`DELETE /api/v2/sessions`
+
+Invalidates the current session. Requires an active session token.
+
+```bash
+curl -X DELETE https://<your-signoz-host>/api/v2/sessions \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIs..."
+```
+
+---
+
+## API keys (service accounts)
+
+API keys are the recommended method for non-interactive clients such as scripts, agents, and CI pipelines. Keys are tied to a service account and inherit its roles.
+
+### Step 1 — Create a service account
+
+`POST /api/v1/service_accounts`
+
+Requires ADMIN role.
+
+<ParamField body="name" type="string" required>
+  A human-readable name for the service account.
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/service_accounts \
+  -H "Authorization: Bearer <admin-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "my-automation-account"}'
+```
+
+```json
+{
+  "status": "success",
+  "data": {"id": "sa_abc123"}
+}
+```
+
+### Step 2 — Assign a role
+
+`POST /api/v1/service_accounts/{id}/roles`
+
+<ParamField body="id" type="string" required>
+  The role ID to assign. Obtain role IDs from `GET /api/v1/roles`.
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/service_accounts/sa_abc123/roles \
+  -H "Authorization: Bearer <admin-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"id": "<role-id>"}'
+```
+
+### Step 3 — Create an API key
+
+`POST /api/v1/service_accounts/{id}/keys`
+
+<ParamField body="name" type="string" required>
+  A label for the key.
+</ParamField>
+
+<ParamField body="expiresAt" type="integer" required>
+  Unix millisecond timestamp when the key expires. Use `0` for no expiry.
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/service_accounts/sa_abc123/keys \
+  -H "Authorization: Bearer <admin-token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "ci-pipeline-key",
+    "expiresAt": 0
+  }'
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "key_xyz789",
+    "key": "signoz_pat_XXXXXXXXXXXX"
+  }
+}
+```
+
+<Warning>
+The `key` value is only returned once at creation time. Store it securely — it cannot be retrieved again.
+</Warning>
+
+### Step 4 — Use the API key
+
+Pass the key value in the `SigNoz-Api-Key` header:
+
+```bash
+curl https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: signoz_pat_XXXXXXXXXXXX" \
+  -H "Content-Type: application/json" \
+  -d '{ ... }'
+```
+
+### Revoke an API key
+
+`DELETE /api/v1/service_accounts/{id}/keys/{fid}`
+
+```bash
+curl -X DELETE \
+  https://<your-signoz-host>/api/v1/service_accounts/sa_abc123/keys/key_xyz789 \
+  -H "SigNoz-Api-Key: signoz_pat_XXXXXXXXXXXX"
+```
+
+---
+
+## SSO authentication
+
+SigNoz supports Google OAuth, OIDC, and SAML. After the SSO flow completes, the callback endpoints below issue a session token equivalent to an email/password login.
+
+| Provider | Callback endpoint |
+|----------|------------------|
+| Google | `GET /api/v1/complete/google` |
+| OIDC | `GET /api/v1/complete/oidc` |
+| SAML | `POST /api/v1/complete/saml` |
+
+These endpoints redirect to the frontend with the session token embedded in the URL.
+
+---
+
+## Common authentication errors
+
+| Status | Code | Cause |
+|--------|------|-------|
+| `401` | Unauthorized | No credentials provided, or the token has expired |
+| `403` | Forbidden | Credentials are valid but the role is insufficient for the requested operation |
+
+```json
+{
+  "status": "error",
+  "error": {
+    "code": "unauthorized",
+    "message": "authentication required"
+  }
+}
+```
+
+<Tip>
+If you receive a `401` on a request that previously worked, the access token may have expired. Use the [rotate endpoint](#refresh-the-access-token) to obtain a new one without re-entering credentials.
+</Tip>

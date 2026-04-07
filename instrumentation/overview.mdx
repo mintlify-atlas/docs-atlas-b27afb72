@@ -1,0 +1,150 @@
+---
+title: "Instrumentation overview"
+description: "Instrument your application with OpenTelemetry to send traces, metrics, and logs to SigNoz."
+---
+
+SigNoz is built on [OpenTelemetry](https://opentelemetry.io/) — the CNCF standard for collecting telemetry data from applications. OpenTelemetry provides vendor-neutral SDKs and APIs so you can instrument once and send data to any compatible backend, including SigNoz.
+
+## Why OpenTelemetry?
+
+OpenTelemetry eliminates vendor lock-in. Because SigNoz is an OpenTelemetry-native backend, all instrumentation uses standard OTEL SDKs, APIs, and semantic conventions. If you ever switch backends, your instrumentation code does not change.
+
+OpenTelemetry covers all three pillars of observability:
+
+- **Traces** — distributed request tracing across services
+- **Metrics** — counters, gauges, and histograms for your application and infrastructure
+- **Logs** — structured log data correlated with traces and metrics
+
+## Supported languages
+
+SigNoz supports every language that has an OpenTelemetry SDK. The guides below cover the most common runtimes:
+
+<CardGroup cols={3}>
+  <Card title="Node.js" icon="node-js" href="/instrumentation/nodejs">
+    JavaScript and TypeScript applications
+  </Card>
+  <Card title="Python" icon="python" href="/instrumentation/python">
+    Django, Flask, FastAPI, and more
+  </Card>
+  <Card title="Java" icon="java" href="/instrumentation/java">
+    Spring Boot, Quarkus, and any JVM application
+  </Card>
+  <Card title="Go" icon="square-terminal" href="/instrumentation/go">
+    Standard library and popular Go frameworks
+  </Card>
+  <Card title="Ruby" icon="gem" href="https://signoz.io/docs/instrumentation/ruby-on-rails/">
+    Ruby on Rails applications
+  </Card>
+  <Card title="PHP" icon="php" href="https://signoz.io/docs/instrumentation/php/">
+    PHP web applications
+  </Card>
+  <Card title=".NET" icon="microsoft" href="https://signoz.io/docs/instrumentation/dotnet/">
+    ASP.NET Core and .NET applications
+  </Card>
+  <Card title="Rust" icon="gear" href="https://signoz.io/docs/instrumentation/rust/">
+    Rust applications
+  </Card>
+  <Card title="Elixir" icon="code" href="https://signoz.io/docs/instrumentation/elixir/">
+    Elixir and Phoenix applications
+  </Card>
+</CardGroup>
+
+## Auto-instrumentation vs manual instrumentation
+
+### Auto-instrumentation
+
+Auto-instrumentation automatically captures telemetry from popular libraries and frameworks — HTTP servers, database clients, message queues, and more — with little or no code changes. It is the fastest way to add observability to an existing application.
+
+Most OpenTelemetry SDKs provide auto-instrumentation packages. For example:
+
+- **Node.js**: `@opentelemetry/auto-instrumentations-node` instruments Express, HTTP, gRPC, pg, Redis, and others automatically.
+- **Python**: `opentelemetry-bootstrap` detects installed packages and installs the matching instrumentation libraries.
+- **Java**: A single `-javaagent` JVM flag instruments the entire application without any code changes.
+
+### Manual instrumentation
+
+Manual instrumentation lets you create custom spans, add attributes, and record events in your own business logic. Use it to:
+
+- Track the duration of a specific function or code path
+- Add custom attributes (e.g., user ID, order ID) to spans
+- Propagate trace context across async jobs or message consumers
+
+You can combine both approaches: use auto-instrumentation to cover library calls and add manual spans for application-specific logic.
+
+## OTLP endpoint configuration
+
+SigNoz receives data over the OpenTelemetry Protocol (OTLP). Configure your SDK to export to the SigNoz collector endpoint.
+
+| Protocol | Default port | Endpoint |
+|----------|-------------|---------|
+| gRPC     | 4317        | `http://localhost:4317` |
+| HTTP/Protobuf | 4318   | `http://localhost:4318` |
+
+<Note>
+  If you are running SigNoz on a remote host, replace `localhost` with your SigNoz host address. For SigNoz Cloud, use the ingestion endpoint and API key provided in your cloud settings.
+</Note>
+
+## Environment variables
+
+Set these environment variables to configure any OpenTelemetry SDK without modifying code:
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL for the OTLP exporter | `http://localhost:4317` |
+| `OTEL_SERVICE_NAME` | Name of your service as it appears in SigNoz | `payment-service` |
+| `OTEL_RESOURCE_ATTRIBUTES` | Comma-separated key=value resource attributes | `deployment.environment=production,service.version=1.2.0` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | HTTP headers for authenticated endpoints (SigNoz Cloud) | `signoz-ingestion-key=<your-key>` |
+| `OTEL_TRACES_EXPORTER` | Trace exporter type | `otlp` |
+| `OTEL_METRICS_EXPORTER` | Metrics exporter type | `otlp` |
+| `OTEL_LOGS_EXPORTER` | Logs exporter type | `otlp` |
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4317"
+export OTEL_SERVICE_NAME="my-service"
+export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production,service.version=1.0.0"
+```
+
+<Tip>
+  Setting `OTEL_SERVICE_NAME` is the most important step. It controls how your service is identified in the SigNoz UI under **Services**, **Traces**, and **APM**.
+</Tip>
+
+## SigNoz Cloud vs self-hosted
+
+<Tabs>
+  <Tab title="Self-hosted">
+    Point your OTLP exporter at the SigNoz OTel Collector running alongside your SigNoz deployment. The default ports are `4317` (gRPC) and `4318` (HTTP).
+
+    ```bash
+    export OTEL_EXPORTER_OTLP_ENDPOINT="http://<your-signoz-host>:4317"
+    ```
+  </Tab>
+  <Tab title="SigNoz Cloud">
+    Use your cloud ingestion endpoint and include your ingestion key as an HTTP header.
+
+    ```bash
+    export OTEL_EXPORTER_OTLP_ENDPOINT="https://ingest.<region>.signoz.cloud:443"
+    export OTEL_EXPORTER_OTLP_HEADERS="signoz-ingestion-key=<your-ingestion-key>"
+    ```
+
+    Find your ingestion endpoint and key in **Settings → Ingestion Settings** in the SigNoz Cloud UI.
+  </Tab>
+</Tabs>
+
+## Next steps
+
+Pick your language to get started:
+
+<CardGroup cols={2}>
+  <Card title="Instrument Node.js" icon="node-js" href="/instrumentation/nodejs">
+    Auto-instrument Express and add custom spans
+  </Card>
+  <Card title="Instrument Python" icon="python" href="/instrumentation/python">
+    Use the OpenTelemetry CLI or SDK with Django/Flask
+  </Card>
+  <Card title="Instrument Java" icon="java" href="/instrumentation/java">
+    Add the Java agent with a single JVM flag
+  </Card>
+  <Card title="Instrument Go" icon="square-terminal" href="/instrumentation/go">
+    Set up a trace provider and instrument HTTP handlers
+  </Card>
+</CardGroup>

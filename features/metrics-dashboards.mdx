@@ -1,0 +1,173 @@
+---
+title: "Metrics & Dashboards"
+description: "Build custom dashboards with time-series, bar charts, gauges, and more. Query metrics with the visual query builder or PromQL."
+keywords: ["metrics", "dashboards", "promql", "query builder", "panels", "variables", "dashboard sharing", "import dashboard"]
+---
+
+Dashboards in SigNoz let you visualize any telemetry data — metrics from your infrastructure or applications, aggregates over logs, or span-level trace data — in one place. You can create panels using the visual query builder, write PromQL, or use raw ClickHouse SQL for advanced use cases.
+
+## Creating a dashboard
+
+<Steps>
+  <Step title="Open Dashboards">
+    Click **Dashboards** in the left sidebar. Click **New Dashboard** in the top-right corner.
+  </Step>
+  <Step title="Add a panel">
+    Click **Add Panel** (or the `+` icon on the empty canvas). Select a panel type and configure your query.
+  </Step>
+  <Step title="Name and save">
+    Click the dashboard title at the top to rename it. Click **Save Layout** to persist your changes.
+  </Step>
+</Steps>
+
+## Panel types
+
+SigNoz supports the following panel types:
+
+<CardGroup cols={2}>
+  <Card title="Time series" icon="chart-line">
+    Line or bar chart plotted over time. Best for latency, throughput, error rate, and other continuous metrics.
+  </Card>
+  <Card title="Bar chart" icon="chart-bar">
+    Compares values across discrete categories. Useful for comparing resource usage or error counts by service.
+  </Card>
+  <Card title="Pie chart" icon="chart-pie">
+    Shows the proportion of a total. Good for traffic distribution across services or log severity breakdown.
+  </Card>
+  <Card title="Table" icon="table">
+    Tabular display of query results. Useful for listing top-N services by latency or listing recent alerts.
+  </Card>
+  <Card title="Gauge" icon="gauge">
+    A single numeric value displayed as a gauge dial with configurable thresholds and color bands.
+  </Card>
+  <Card title="Histogram" icon="chart-column">
+    Distribution of values across buckets. Best for latency distributions and request size distributions.
+  </Card>
+  <Card title="Value" icon="hashtag">
+    A single number — the latest or aggregated value of a metric. Useful for stat panels like total error count or current RPS.
+  </Card>
+</CardGroup>
+
+## Query builder for metrics
+
+The visual query builder lets you construct metric queries without writing any query language.
+
+<Steps>
+  <Step title="Select a data source">
+    Choose **Metrics**, **Logs**, or **Traces** as the data source for the panel.
+  </Step>
+  <Step title="Select a metric">
+    For metrics, type the metric name in the search box. SigNoz autocompletes from all metric names currently in the system.
+  </Step>
+  <Step title="Choose an aggregate function">
+    Select how to aggregate the metric — Sum, Avg, Min, Max, Count, or a percentile (P50, P90, P95, P99).
+  </Step>
+  <Step title="Add group-by and filters">
+    Optionally group results by a label (e.g., `service.name`, `k8s.namespace.name`) and add label filters to scope the query.
+  </Step>
+  <Step title="Add a formula (optional)">
+    Click **Add Query** to add a second query (Query B), then click **Add Formula** to combine queries using arithmetic — for example, `A / B * 100` to compute a percentage.
+  </Step>
+</Steps>
+
+## PromQL support
+
+Switch from **Query Builder** to **PromQL** mode using the toggle in the query editor. You can write any valid PromQL expression:
+
+```promql
+# 99th-percentile HTTP request duration
+histogram_quantile(0.99, sum by (le, service_name) (
+  rate(http_server_duration_milliseconds_bucket[5m])
+))
+```
+
+```promql
+# Error rate as a percentage
+sum(rate(http_server_requests_total{status_code=~"5.."}[5m]))
+/ sum(rate(http_server_requests_total[5m])) * 100
+```
+
+<Note>
+PromQL mode queries your metrics data stored in SigNoz. Not all PromQL functions are supported for non-Prometheus metric sources. The query builder is recommended for metrics ingested via OpenTelemetry.
+</Note>
+
+## Variables and templating
+
+Dashboard variables let you create interactive dashboards where viewers can filter all panels at once.
+
+<Steps>
+  <Step title="Open dashboard variables">
+    Click the **Variables** button (or gear icon) at the top of the dashboard.
+  </Step>
+  <Step title="Add a variable">
+    Click **Add Variable**. Choose a name (e.g., `service`) and configure its values:
+    - **Custom**: enter a comma-separated list of values
+    - **Query**: populate values dynamically from a metric label or log attribute
+  </Step>
+  <Step title="Use the variable in queries">
+    Reference the variable in your panel queries with double curly braces:
+
+    ```promql
+    rate(http_requests_total{service_name="{{service}}"}[5m])
+    ```
+  </Step>
+  <Step title="Filter from the dashboard">
+    A dropdown for each variable appears at the top of the dashboard. Selecting a value re-runs all panels that use the variable.
+  </Step>
+</Steps>
+
+## Sharing dashboards
+
+### Share with team members
+
+Anyone with access to your SigNoz workspace can view and edit dashboards by default. Use the **Share** button to copy a direct link that preserves the current time range and variable selections.
+
+### Public dashboards
+
+<Warning>
+Public dashboards are accessible to anyone with the link, without requiring a SigNoz login. Only share public links for non-sensitive data.
+</Warning>
+
+To make a dashboard publicly accessible:
+
+<Steps>
+  <Step title="Open share settings">
+    Click the **Share** icon in the dashboard toolbar.
+  </Step>
+  <Step title="Enable public access">
+    Toggle **Make public** on. SigNoz generates a public URL.
+  </Step>
+  <Step title="Copy and share the URL">
+    Copy the public URL. Anyone with the link can view the dashboard in read-only mode.
+  </Step>
+</Steps>
+
+## Importing dashboards
+
+SigNoz supports importing dashboards from JSON.
+
+<Steps>
+  <Step title="Open the import dialog">
+    On the Dashboards list page, click **Import Dashboard**.
+  </Step>
+  <Step title="Paste or upload JSON">
+    Paste a dashboard JSON definition or upload a `.json` file.
+  </Step>
+  <Step title="Confirm import">
+    Click **Import**. The dashboard appears in your dashboard list immediately.
+  </Step>
+</Steps>
+
+<Tip>
+The SigNoz community maintains a library of pre-built dashboard templates for common infrastructure (Kubernetes, PostgreSQL, Redis, Nginx, and more). Check the [SigNoz GitHub repository](https://github.com/SigNoz/signoz) and community Slack for contributed templates.
+</Tip>
+
+## Editing and arranging panels
+
+- **Drag** panel headers to reposition panels on the grid
+- **Resize** panels by dragging the handle in the bottom-right corner of each panel
+- **Edit** a panel by clicking the three-dot menu on the panel and selecting **Edit**
+- **Duplicate** a panel from the same menu to quickly create similar panels
+- **Delete** a panel from the three-dot menu
+
+Click **Save Layout** after arranging panels to persist the layout.

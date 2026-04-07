@@ -1,0 +1,200 @@
+---
+title: "Exceptions Monitoring"
+description: "Automatically capture and group exceptions from Python, Java, Ruby, and JavaScript with full stack traces and trace correlation."
+keywords: ["exceptions", "error monitoring", "stack trace", "exception grouping", "exception tracking", "errors"]
+---
+
+Exceptions Monitoring in SigNoz automatically captures unhandled (and optionally handled) exceptions from your applications and presents them in a searchable list with full stack traces. For most languages, no additional code is required beyond the standard OpenTelemetry SDK setup.
+
+## Auto-captured exceptions by language
+
+When you instrument your application with OpenTelemetry, the SDK automatically records exceptions as span events. SigNoz surfaces these as first-class exception records in the Exceptions view.
+
+<Tabs>
+  <Tab title="Python">
+    The OpenTelemetry Python SDK captures unhandled exceptions automatically when you use the auto-instrumentation package:
+
+    ```bash
+    pip install opentelemetry-distro
+    opentelemetry-bootstrap -a install
+    opentelemetry-instrument python app.py
+    ```
+
+    To manually record a handled exception:
+
+    ```python
+    from opentelemetry import trace
+
+    tracer = trace.get_tracer(__name__)
+
+    with tracer.start_as_current_span("my-operation") as span:
+        try:
+            risky_operation()
+        except Exception as e:
+            span.record_exception(e)
+            span.set_status(trace.Status(trace.StatusCode.ERROR))
+            raise
+    ```
+  </Tab>
+  <Tab title="Java">
+    The OpenTelemetry Java agent captures all unhandled exceptions automatically. Attach the agent to your JVM:
+
+    ```bash
+    java -javaagent:opentelemetry-javaagent.jar \
+         -Dotel.exporter.otlp.endpoint=http://<signoz-endpoint>:4317 \
+         -jar myapp.jar
+    ```
+
+    To manually record a handled exception in Java:
+
+    ```java
+    Span span = tracer.spanBuilder("my-operation").startSpan();
+    try (Scope scope = span.makeCurrent()) {
+        riskyOperation();
+    } catch (Exception e) {
+        span.recordException(e);
+        span.setStatus(StatusCode.ERROR, e.getMessage());
+        throw e;
+    } finally {
+        span.end();
+    }
+    ```
+  </Tab>
+  <Tab title="JavaScript / Node.js">
+    The OpenTelemetry Node.js SDK captures unhandled exceptions and promise rejections automatically via `@opentelemetry/sdk-node`:
+
+    ```javascript
+    const { NodeSDK } = require('@opentelemetry/sdk-node');
+
+    const sdk = new NodeSDK({ /* config */ });
+    sdk.start();
+    ```
+
+    To record a handled exception:
+
+    ```javascript
+    const { trace, SpanStatusCode } = require('@opentelemetry/api');
+
+    const span = trace.getActiveSpan();
+    try {
+      await riskyOperation();
+    } catch (err) {
+      span.recordException(err);
+      span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+      throw err;
+    }
+    ```
+  </Tab>
+  <Tab title="Ruby">
+    The OpenTelemetry Ruby SDK automatically captures exceptions in instrumented code. Install the gems and configure the exporter:
+
+    ```ruby
+    # Gemfile
+    gem 'opentelemetry-sdk'
+    gem 'opentelemetry-exporter-otlp'
+    gem 'opentelemetry-instrumentation-all'
+    ```
+
+    ```ruby
+    # config/initializers/opentelemetry.rb
+    require 'opentelemetry/sdk'
+    require 'opentelemetry/exporter/otlp'
+    require 'opentelemetry/instrumentation/all'
+
+    OpenTelemetry::SDK.configure do |c|
+      c.use_all
+    end
+    ```
+
+    To record a handled exception manually:
+
+    ```ruby
+    OpenTelemetry::Trace.current_span.record_exception(exception)
+    OpenTelemetry::Trace.current_span.status = OpenTelemetry::Trace::Status.error(exception.message)
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+For languages not listed above (Go, .NET, PHP, etc.), exceptions are captured as long as you call `span.recordException(err)` in your error-handling code. The OpenTelemetry specification defines a standard format that SigNoz recognizes for all languages.
+</Note>
+
+## Exception list view
+
+Navigate to **Exceptions** in the left sidebar. The exceptions list shows all recorded exceptions within the selected time range.
+
+Each row shows:
+
+| Column | Description |
+|---|---|
+| **Exception type** | The exception class name (e.g., `NullPointerException`, `TypeError`) |
+| **Exception message** | The first line of the error message |
+| **Service** | Which service recorded the exception |
+| **Count** | Number of occurrences in the selected time window |
+| **Last seen** | Timestamp of the most recent occurrence |
+
+### Filtering exceptions
+
+Use the **Quick Filters** panel on the left to narrow the list:
+
+- **Service**: filter by `service.name`
+- **Exception type**: filter by exception class
+- **Resource attributes**: filter by host, environment, Kubernetes namespace, or any other resource attribute
+
+Click the column headers to sort by count (most frequent) or last seen (most recent).
+
+## Exception detail view
+
+Click any exception row to open the detail view.
+
+### Stack trace
+
+The detail view shows the full stack trace for the exception as it was recorded by the OpenTelemetry SDK. The stack trace includes:
+
+- File name and line number for each frame
+- Function or method name
+- Source code snippet (when available)
+
+### Attributes
+
+The **Attributes** tab shows all span attributes recorded at the time the exception occurred, including:
+
+- Resource attributes (`service.name`, `service.version`, `host.name`)
+- Span attributes set by your instrumentation
+- Custom attributes you attached to add context (e.g., `user.id`, `order.id`)
+
+### Adding custom attributes
+
+You can attach additional context to exceptions by setting span attributes before the exception occurs:
+
+```python
+span = trace.get_current_span()
+span.set_attribute("user.id", user_id)
+span.set_attribute("order.id", order_id)
+# ... exception is recorded with these attributes
+```
+
+These attributes appear in the exception detail view and are searchable in the filter panel.
+
+## Grouping and deduplication
+
+SigNoz groups exception occurrences by **exception type** and **service name**. The exceptions list shows one row per unique `(service, exception_type)` pair, with a count of occurrences. This prevents identical repeated exceptions from flooding the list.
+
+Click through to the exception detail to see a timeline of individual occurrences and their frequency.
+
+<Tip>
+Sort the exceptions list by **Count** (descending) to find the most impactful exceptions to fix first. High-count exceptions often reveal systematic problems such as misconfigured dependencies or invalid input handling.
+</Tip>
+
+## Linking exceptions to traces
+
+Every exception recorded as a span event is automatically linked to the trace that contains it. In the exception detail view, click **View in Trace** to jump to the full trace flamegraph for the request that caused the exception.
+
+The trace view shows:
+
+- Which services were involved in the request
+- Which span recorded the exception (highlighted in the flamegraph)
+- The full call chain leading up to the error
+- Downstream effects — for example, whether a database timeout caused the exception
+
+This makes it straightforward to go from an exception report to a complete picture of what the system was doing when the error occurred, without needing to correlate log timestamps manually.

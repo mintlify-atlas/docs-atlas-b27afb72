@@ -1,0 +1,320 @@
+---
+title: "Infrastructure Monitoring"
+description: "Monitor hosts, Kubernetes clusters, and databases in SigNoz using the OpenTelemetry Collector and built-in infrastructure views."
+---
+
+SigNoz provides a dedicated **Infrastructure Monitoring** section that displays system-level metrics collected by the OpenTelemetry Collector. The section has two tabs:
+
+- **Hosts** — lists each host reporting metrics, with CPU usage, memory usage, IOWait, and 15-minute load average.
+- **Kubernetes** — lists pods, nodes, namespaces, clusters, deployments, stateful sets, daemon sets, containers, jobs, and volumes.
+
+Navigate to **Infrastructure Monitoring** in the SigNoz sidebar to access these views.
+
+## Host monitoring
+
+### How it works
+
+The [OpenTelemetry Collector HostMetrics receiver](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/hostmetricsreceiver) scrapes system metrics from the host OS and forwards them to SigNoz. The Hosts view reads these metrics to build the host list.
+
+### Enable the HostMetrics receiver
+
+Add the `hostmetrics` receiver to your Collector configuration:
+
+```yaml
+receivers:
+  hostmetrics:
+    collection_interval: 60s
+    scrapers:
+      cpu:
+      memory:
+      disk:
+      load:
+      filesystem:
+      network:
+      process:
+        mute_process_name_error: true
+
+exporters:
+  otlp:
+    endpoint: "<your-signoz-host>:4317"
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    metrics:
+      receivers: [hostmetrics]
+      exporters: [otlp]
+```
+
+<Note>
+  Run the Collector as a process with sufficient permissions to read `/proc` on Linux or the equivalent system APIs on Windows and macOS.
+</Note>
+
+### Metrics collected
+
+| Metric | Description |
+|---|---|
+| `system.cpu.load_average.15m` | 15-minute load average |
+| `system.cpu.utilization` | Per-CPU utilization by state (user, system, idle, wait) |
+| `system.memory.utilization` | Memory utilization by state (used, free, cached, buffered) |
+| `system.disk.io` | Disk read and write bytes |
+| `system.filesystem.utilization` | Filesystem utilization |
+| `system.network.io` | Network bytes received and sent |
+
+<Tip>
+  The SigNoz Hosts view uses `system.cpu.load_average.15m` as the primary metric for sorting and filtering. Make sure the `load` scraper is enabled in your Collector config.
+</Tip>
+
+### Host list columns
+
+The Hosts table shows:
+
+| Column | Description |
+|---|---|
+| **Hostname** | Value of the `host.name` resource attribute |
+| **Status** | Active (sent metrics in the last 10 minutes) or Inactive |
+| **CPU Usage** | Current CPU utilization percentage |
+| **Memory Usage** | Memory utilization (excluding cache) |
+| **IOWait** | Percentage of time the CPU is waiting on I/O |
+| **Load Avg** | 15-minute load average |
+
+<Warning>
+  If the **Hostname** column is blank, the `host.name` resource attribute is missing from your metrics. Add `resource_detection` processor to your Collector config to auto-detect host metadata:
+
+  ```yaml
+  processors:
+    resource_detection:
+      detectors: [env, system]
+      system:
+        hostname_sources: [os]
+  ```
+</Warning>
+
+## Kubernetes monitoring
+
+The Kubernetes tab provides multi-level visibility into your cluster. SigNoz supports the following Kubernetes entity types:
+
+<CardGroup cols={2}>
+  <Card title="Clusters" icon="network-wired">
+    Cluster-level CPU and memory rolled up from all nodes.
+  </Card>
+  <Card title="Nodes" icon="server">
+    Per-node CPU usage, memory, and network. Filterable by cluster and environment.
+  </Card>
+  <Card title="Pods" icon="box">
+    Per-pod CPU and memory. Filterable by namespace, node, deployment, stateful set, daemon set, and job.
+  </Card>
+  <Card title="Namespaces" icon="folder">
+    Aggregated pod metrics grouped by namespace.
+  </Card>
+  <Card title="Deployments" icon="layers">
+    Rollup of pod metrics for each deployment.
+  </Card>
+  <Card title="Volumes" icon="hard-drive">
+    PVC capacity and utilization.
+  </Card>
+</CardGroup>
+
+### Enable Kubernetes metrics collection
+
+Deploy the OpenTelemetry Collector with the `k8s_cluster` and `kubeletstats` receivers:
+
+```yaml
+receivers:
+  k8s_cluster:
+    collection_interval: 60s
+    node_conditions_to_report:
+      - Ready
+      - MemoryPressure
+    allocatable_types_to_report:
+      - cpu
+      - memory
+
+  kubeletstats:
+    collection_interval: 30s
+    auth_type: serviceAccount
+    endpoint: "${env:K8S_NODE_NAME}:10250"
+    insecure_skip_verify: true
+    metric_groups:
+      - node
+      - pod
+      - container
+      - volume
+
+processors:
+  k8sattributes:
+    auth_type: serviceAccount
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.deployment.name
+        - k8s.statefulset.name
+        - k8s.daemonset.name
+        - k8s.job.name
+        - k8s.cluster.name
+        - k8s.node.name
+        - k8s.pod.name
+
+exporters:
+  otlp:
+    endpoint: "<your-signoz-host>:4317"
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    metrics:
+      receivers: [k8s_cluster, kubeletstats]
+      processors: [k8sattributes]
+      exporters: [otlp]
+```
+
+### Key Kubernetes metrics
+
+| Metric | Description |
+|---|---|
+| `k8s.pod.cpu.usage` | CPU core-seconds consumed by the pod |
+| `k8s.pod.memory.usage` | Memory bytes used by the pod |
+| `k8s.node.cpu.usage` | CPU usage at the node level |
+| `k8s.node.memory.usage` | Memory usage at the node level |
+| `k8s.volume.capacity` | Total capacity of a persistent volume |
+| `k8s.volume.available` | Available space on a persistent volume |
+| `k8s.job.desired_successful_pods` | Desired number of successfully completed pods for a Job |
+
+## Database monitoring
+
+SigNoz collects database metrics through the OpenTelemetry Collector's database-specific receivers.
+
+<Tabs>
+  <Tab title="PostgreSQL">
+    ```yaml
+    receivers:
+      postgresql:
+        endpoint: "localhost:5432"
+        username: otel_monitor
+        password: "${env:POSTGRES_PASSWORD}"
+        databases:
+          - my_database
+        collection_interval: 60s
+        tls:
+          insecure: true
+    ```
+
+    Key metrics: `postgresql.commits`, `postgresql.rollbacks`, `postgresql.rows`, `postgresql.blocks_read`, `postgresql.db.size`
+  </Tab>
+  <Tab title="MySQL">
+    ```yaml
+    receivers:
+      mysql:
+        endpoint: "localhost:3306"
+        username: otel_monitor
+        password: "${env:MYSQL_PASSWORD}"
+        collection_interval: 60s
+    ```
+
+    Key metrics: `mysql.threads`, `mysql.queries`, `mysql.row_operations`, `mysql.buffer_pool.usage`
+  </Tab>
+  <Tab title="Redis">
+    ```yaml
+    receivers:
+      redis:
+        endpoint: "localhost:6379"
+        password: "${env:REDIS_PASSWORD}"
+        collection_interval: 60s
+    ```
+
+    Key metrics: `redis.commands`, `redis.clients.connected`, `redis.memory.used`, `redis.keyspace.hits`, `redis.keyspace.misses`
+  </Tab>
+  <Tab title="MongoDB">
+    ```yaml
+    receivers:
+      mongodb:
+        hosts:
+          - endpoint: "localhost:27017"
+        username: otel_monitor
+        password: "${env:MONGO_PASSWORD}"
+        collection_interval: 60s
+        tls:
+          insecure: true
+    ```
+
+    Key metrics: `mongodb.operations`, `mongodb.connections`, `mongodb.memory.usage`, `mongodb.document.operation.count`
+  </Tab>
+</Tabs>
+
+## Create an infrastructure dashboard
+
+<Steps>
+  <Step title="Open Dashboards">
+    Navigate to **Dashboards** and click **New dashboard**.
+  </Step>
+  <Step title="Add a CPU usage panel">
+    - Panel type: **Time Series**
+    - Data source: `Metrics`
+    - Metric: `system.cpu.utilization`
+    - Aggregation: `avg`
+    - Group by: `host.name`
+  </Step>
+  <Step title="Add a memory panel">
+    - Panel type: **Time Series**
+    - Metric: `system.memory.utilization`
+    - Aggregation: `avg`
+    - Group by: `host.name`
+  </Step>
+  <Step title="Add a Kubernetes pods panel">
+    - Panel type: **Table**
+    - Metric: `k8s.pod.cpu.usage`
+    - Aggregation: `sum`
+    - Group by: `k8s.pod.name`, `k8s.namespace.name`
+  </Step>
+  <Step title="Save the dashboard">
+    Click **Save** and name the dashboard (e.g. `Infrastructure Overview`).
+  </Step>
+</Steps>
+
+## Set up infrastructure alerts
+
+### Alert on high CPU usage
+
+<Steps>
+  <Step title="Create a new alert">
+    Navigate to **Alerts** and click **New alert**.
+  </Step>
+  <Step title="Configure the query">
+    - Signal type: `Metrics`
+    - Metric: `system.cpu.utilization`
+    - Filter by `state = user`
+    - Aggregation: `avg` over a `5m` window
+    - Group by: `host.name`
+  </Step>
+  <Step title="Set the threshold">
+    Set **Condition** to `> 0.90` (90% CPU utilization).
+  </Step>
+  <Step title="Add labels and notification">
+    Add a label such as `severity: warning`. Configure a notification channel and click **Save**.
+  </Step>
+</Steps>
+
+### Alert on low disk space
+
+```
+# Query configuration
+Signal type: Metrics
+Metric: system.filesystem.utilization
+Aggregation: avg over 5m
+Condition: > 0.85  (85% utilization)
+Group by: host.name, mountpoint
+```
+
+<AccordionGroup>
+  <Accordion title="Hosts are not appearing in the Hosts tab">
+    Verify that your Collector is sending the `hostmetrics` receiver data and that the `host.name` resource attribute is present. Use **Metrics Explorer** to search for `system_cpu_load_average_15m` and confirm data is arriving. If `host.name` is missing, add the `resource_detection` processor.
+  </Accordion>
+  <Accordion title="Kubernetes entities are missing">
+    Make sure the `k8sattributes` processor is in your pipeline and that the Collector has the correct RBAC permissions to the Kubernetes API server. Check the Collector logs for authentication errors.
+  </Accordion>
+  <Accordion title="Metrics use underscores instead of dots">
+    The SigNoz UI supports both `k8s_pod_cpu_usage` (legacy underscore format) and `k8s.pod.cpu.usage` (dot notation). If you upgrade your Collector, filter attributes may need to be updated. SigNoz automatically resolves both formats in the Infrastructure Monitoring views.
+  </Accordion>
+</AccordionGroup>

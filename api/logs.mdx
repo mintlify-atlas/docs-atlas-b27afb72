@@ -1,0 +1,394 @@
+---
+title: "Logs API"
+description: "Search, filter, and aggregate log records using the SigNoz query builder."
+---
+
+Log data is queried through the unified `POST /api/v5/query_range` endpoint. Set `signal: "logs"` in the query spec to query log records.
+
+<Note>
+Minimum required role: **VIEWER**
+</Note>
+
+## Query range
+
+`POST /api/v5/query_range`
+
+Executes a composite query over a time range. Three request types are available for logs:
+
+| `requestType` | Returns |
+|---------------|---------|
+| `raw` | Individual log records |
+| `time_series` | Aggregated values bucketed over time |
+| `scalar` | A single aggregated value for the entire range |
+
+### Request body
+
+<ParamField body="start" type="integer" required>
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="end" type="integer" required>
+  End of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="requestType" type="string" required>
+  One of `raw`, `time_series`, or `scalar`.
+</ParamField>
+
+<ParamField body="schemaVersion" type="string" required>
+  Must be `"v1"`.
+</ParamField>
+
+<ParamField body="compositeQuery" type="object" required>
+  Container for one or more query envelopes.
+
+  <Expandable title="properties">
+    <ParamField body="queries" type="array">
+      Array of query envelope objects. Each envelope has a `type` and a `spec`.
+
+      <Expandable title="query envelope">
+        <ParamField body="type" type="string" required>
+          Use `"builder_query"` for the standard query builder or `"clickhouse_sql"` for raw SQL.
+        </ParamField>
+
+        <ParamField body="spec" type="object" required>
+          The query specification.
+
+          <Expandable title="builder_query spec (logs)">
+            <ParamField body="name" type="string">
+              Query name used as a variable in formulas (e.g., `"A"`).
+            </ParamField>
+
+            <ParamField body="signal" type="string" required>
+              Must be `"logs"`.
+            </ParamField>
+
+            <ParamField body="filter" type="object">
+              Filter expression.
+
+              <Expandable title="properties">
+                <ParamField body="expression" type="string">
+                  Filter expression string. Examples: `severity_text = 'ERROR'`, `body LIKE '%timeout%'`, `service.name = 'api-server'`.
+                </ParamField>
+              </Expandable>
+            </ParamField>
+
+            <ParamField body="aggregations" type="array">
+              List of aggregation expressions. Each has an `expression` string (e.g., `"count()"`) and an optional `alias`.
+            </ParamField>
+
+            <ParamField body="groupBy" type="array">
+              Fields to group results by. Each item has a `name` and a `fieldContext` (`"resource"`, `"log"`, `"attribute"`, `"body"`).
+            </ParamField>
+
+            <ParamField body="stepInterval" type="string | number">
+              Aggregation step size as a Go duration string (e.g., `"60s"`) or seconds. Required for `time_series` requests.
+            </ParamField>
+
+            <ParamField body="selectFields" type="array">
+              Fields to include in `raw` responses. Each item specifies `name` and `fieldContext`.
+            </ParamField>
+
+            <ParamField body="order" type="array">
+              Sort order. Each item has a `direction` (`"asc"` or `"desc"`) and a `key` object. For raw log queries, always include a secondary sort on `id` to ensure stable pagination.
+            </ParamField>
+
+            <ParamField body="limit" type="integer">
+              Maximum number of records to return.
+            </ParamField>
+
+            <ParamField body="offset" type="integer">
+              Number of results to skip.
+            </ParamField>
+
+            <ParamField body="cursor" type="string">
+              Cursor token for keyset pagination, returned as `nextCursor` in raw responses.
+            </ParamField>
+          </Expandable>
+        </ParamField>
+      </Expandable>
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Response
+
+<ResponseField name="status" type="string">
+  `"success"` or `"error"`.
+</ResponseField>
+
+<ResponseField name="data" type="object">
+  Query result data.
+
+  <Expandable title="properties">
+    <ResponseField name="results" type="array">
+      Array of result objects. Shape depends on `requestType`:
+
+      - **`raw`** — each item has `queryName`, `rows` (array of `{timestamp, data}` objects), and `nextCursor` for pagination.
+      - **`time_series`** — each item has `queryName` and `aggregations` (array of series with `labels` and `values`).
+      - **`scalar`** — each item has `queryName`, `columns`, and `data` (2D array).
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="meta" type="object">
+  Execution statistics including `bytesScanned`, `rowsScanned`, and `durationMs`.
+</ResponseField>
+
+---
+
+## Examples
+
+### Fetch raw error logs
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "raw",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "logs",
+            "filter": {
+              "expression": "severity_text = '\''ERROR'\''"
+            },
+            "selectFields": [
+              {"name": "body",         "fieldContext": "log"},
+              {"name": "service.name", "fieldContext": "resource"},
+              {"name": "timestamp",    "fieldContext": "log"}
+            ],
+            "order": [
+              {"direction": "desc", "key": {"name": "timestamp", "fieldContext": "log"}},
+              {"direction": "desc", "key": {"name": "id"}}
+            ],
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    }
+  }'
+```
+
+### Count error logs per service over time
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "time_series",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "logs",
+            "filter": {
+              "expression": "severity_text = '\''ERROR'\''"
+            },
+            "aggregations": [
+              {"expression": "count()", "alias": "log_count"}
+            ],
+            "groupBy": [
+              {"name": "service.name", "fieldContext": "resource"}
+            ],
+            "stepInterval": "60s",
+            "order": [
+              {"direction": "desc", "key": {"name": "log_count"}}
+            ],
+            "limit": 10
+          }
+        }
+      ]
+    }
+  }'
+```
+
+### Get total error count (scalar)
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "scalar",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "logs",
+            "filter": {
+              "expression": "severity_text = '\''ERROR'\''"
+            },
+            "aggregations": [
+              {"expression": "count()", "alias": "error_count"}
+            ]
+          }
+        }
+      ]
+    }
+  }'
+```
+
+### Query with ClickHouse SQL
+
+For advanced queries, use raw ClickHouse SQL with the built-in time macros:
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "raw",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "clickhouse_sql",
+          "spec": {
+            "name": "recent_errors",
+            "query": "WITH __resource_filter AS ( SELECT fingerprint FROM signoz_logs.distributed_logs_v2_resource WHERE seen_at_ts_bucket_start >= $start_timestamp - 1800 AND seen_at_ts_bucket_start <= $end_timestamp ) SELECT timestamp, body FROM signoz_logs.distributed_logs_v2 WHERE resource_fingerprint GLOBAL IN (SELECT fingerprint FROM __resource_filter) AND timestamp >= $start_timestamp_nano AND timestamp <= $end_timestamp_nano AND ts_bucket_start >= $start_timestamp - 1800 AND ts_bucket_start <= $end_timestamp AND severity_text = '\''ERROR'\'' ORDER BY timestamp DESC LIMIT 100"
+          }
+        }
+      ]
+    }
+  }'
+```
+
+---
+
+## Export raw log data
+
+`POST /api/v1/export_raw_data`
+
+Exports log records as CSV or JSONL. Accepts the same request body as `/api/v5/query_range` with `requestType: "raw"`.
+
+<ParamField query="format" type="string" default="csv">
+  Output format. One of `csv` or `jsonl`.
+</ParamField>
+
+```bash
+curl -X POST "https://<your-signoz-host>/api/v1/export_raw_data?format=jsonl" \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "raw",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "logs",
+            "filter": {"expression": "service.name = '\''payment-service'\''"},
+            "selectFields": [
+              {"name": "timestamp",    "fieldContext": "log"},
+              {"name": "body",         "fieldContext": "log"},
+              {"name": "severity_text","fieldContext": "log"}
+            ],
+            "limit": 10000
+          }
+        }
+      ]
+    }
+  }' --output logs.jsonl
+```
+
+---
+
+## Manage promoted log fields
+
+Promoting a JSON path in log bodies creates an indexed column, improving query performance on that field.
+
+### List promoted paths
+
+`GET /api/v1/logs/promote_paths`
+
+```bash
+curl https://<your-signoz-host>/api/v1/logs/promote_paths \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### Set promoted paths
+
+`POST /api/v1/logs/promote_paths`
+
+Requires EDITOR role. Replaces the current list of promoted paths.
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/logs/promote_paths \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '[
+    {
+      "path": "user_id",
+      "promote": true,
+      "indexes": [{"type": "bloom_filter", "granularity": 1, "column_type": "string"}]
+    }
+  ]'
+```
+
+---
+
+## Discover filterable log fields
+
+### List field keys
+
+`GET /api/v1/fields/keys`
+
+<ParamField query="signal" type="string">
+  Use `"logs"` to return log-specific fields.
+</ParamField>
+
+<ParamField query="fieldContext" type="string">
+  Filter by context: `log`, `resource`, `attribute`, or `body`.
+</ParamField>
+
+<ParamField query="searchText" type="string">
+  Text filter on field names.
+</ParamField>
+
+```bash
+curl "https://<your-signoz-host>/api/v1/fields/keys?signal=logs&fieldContext=resource" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### List field values
+
+`GET /api/v1/fields/values`
+
+<ParamField query="signal" type="string">
+  `"logs"` for log data.
+</ParamField>
+
+<ParamField query="name" type="string" required>
+  Field name to fetch values for.
+</ParamField>
+
+```bash
+curl "https://<your-signoz-host>/api/v1/fields/values?signal=logs&name=severity_text" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```

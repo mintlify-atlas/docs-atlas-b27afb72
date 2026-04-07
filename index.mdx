@@ -1,97 +1,65 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "SigNoz Documentation"
+description: "Open-source observability platform with logs, metrics, and traces in one place. A self-hostable alternative to Datadog and New Relic."
 ---
 
-## Setting up
+SigNoz is an open-source, OpenTelemetry-native observability platform that unifies logs, metrics, and traces in a single application. Monitor your applications, spot issues before they occur, and troubleshoot downtime quickly with rich context.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get SigNoz running and send your first traces in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Self-Hosting" icon="server" href="/self-hosting/docker">
+    Deploy SigNoz on your own infrastructure with Docker or Kubernetes
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Instrumentation" icon="code" href="/instrumentation/overview">
+    Instrument your application with OpenTelemetry to send telemetry data
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="brackets-curly" href="/api/overview">
+    Explore the SigNoz REST API for programmatic access
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Core capabilities
 
-Everything you need to create world-class documentation.
+<CardGroup cols={3}>
+  <Card title="APM" icon="gauge-high" href="/features/apm">
+    Monitor p99 latency, error rates, and throughput for all your services
+  </Card>
+  <Card title="Distributed Tracing" icon="diagram-project" href="/features/traces">
+    Track requests across microservices with flamegraphs and Gantt charts
+  </Card>
+  <Card title="Log Management" icon="file-lines" href="/features/logs">
+    Centralized log search and analysis powered by ClickHouse
+  </Card>
+  <Card title="Metrics & Dashboards" icon="chart-line" href="/features/metrics-dashboards">
+    Custom dashboards with time-series, pie charts, and more
+  </Card>
+  <Card title="Alerts" icon="bell" href="/features/alerts">
+    Set up alerts on any telemetry signal with anomaly detection
+  </Card>
+  <Card title="LLM Observability" icon="brain" href="/advanced/llm-observability">
+    Monitor AI/LLM applications and track token usage and costs
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started in 4 steps
 
-## Need inspiration?
+<Steps>
+  <Step title="Deploy SigNoz">
+    Run SigNoz locally with Docker Compose or deploy to Kubernetes. See [Self-Hosting with Docker](/self-hosting/docker) to get started.
+  </Step>
+  <Step title="Instrument your application">
+    Add OpenTelemetry SDK to your application. SigNoz supports Node.js, Python, Java, Go, and more. See [Instrumentation Overview](/instrumentation/overview).
+  </Step>
+  <Step title="Explore your telemetry">
+    Navigate to the SigNoz UI to explore your services, traces, logs, and metrics in one unified view.
+  </Step>
+  <Step title="Set up alerts">
+    Create alerts on key metrics, logs, or traces to get notified when something goes wrong. See [Alerts](/features/alerts).
+  </Step>
+</Steps>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  SigNoz is fully open-source. The Community edition is free to self-host. Enterprise features like SSO/SAML and anomaly detection are available in the Enterprise edition.
+</Note>

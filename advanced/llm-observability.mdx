@@ -1,0 +1,242 @@
+---
+title: "LLM Observability"
+description: "Monitor AI and LLM applications in SigNoz — track token usage, latency, costs, and errors with OpenTelemetry instrumentation."
+---
+
+LLM observability gives you visibility into the behavior and cost of AI applications. SigNoz collects traces from LLM calls, letting you inspect prompt and response content, measure token consumption, track latency per request, and alert when costs or error rates exceed thresholds.
+
+## What LLM observability tracks
+
+<CardGroup cols={2}>
+  <Card title="Token usage" icon="coins">
+    Prompt tokens, completion tokens, and total tokens per request — broken down by model and service.
+  </Card>
+  <Card title="Latency" icon="clock">
+    End-to-end time-to-first-token and total generation latency, with p50/p95/p99 percentiles.
+  </Card>
+  <Card title="Cost" icon="chart-line">
+    Estimated cost per request and over time, derived from token counts and model pricing.
+  </Card>
+  <Card title="Errors" icon="triangle-exclamation">
+    Rate-limit errors, timeout failures, and model refusals surfaced as trace errors.
+  </Card>
+</CardGroup>
+
+## Instrument your application
+
+SigNoz receives LLM telemetry through OpenTelemetry. Use one of the supported instrumentation libraries to automatically capture spans for each LLM call.
+
+### Supported frameworks
+
+<CardGroup cols={2}>
+  <Card title="OpenAI Python SDK" icon="code">
+    Auto-instrumentation via `opentelemetry-instrumentation-openai`
+  </Card>
+  <Card title="LangChain" icon="link">
+    Auto-instrumentation via `opentelemetry-instrumentation-langchain`
+  </Card>
+  <Card title="LlamaIndex" icon="database">
+    Auto-instrumentation via `opentelemetry-instrumentation-llama-index`
+  </Card>
+  <Card title="Custom spans" icon="brackets-curly">
+    Manually wrap any LLM call using the OpenTelemetry SDK
+  </Card>
+</CardGroup>
+
+### Configure the OpenTelemetry exporter
+
+Install the SDK and exporter for your language, then point it at your SigNoz instance.
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install opentelemetry-sdk opentelemetry-exporter-otlp \
+      opentelemetry-instrumentation-openai
+    ```
+
+    ```python
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+    from opentelemetry.instrumentation.openai import OpenAIInstrumentor
+
+    # Configure the OTLP exporter
+    exporter = OTLPSpanExporter(
+        endpoint="http://<your-signoz-host>:4317",
+        headers={"signoz-ingestion-key": "<your-ingestion-key>"},
+    )
+    provider = TracerProvider()
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+
+    # Auto-instrument OpenAI calls
+    OpenAIInstrumentor().instrument()
+    ```
+  </Tab>
+  <Tab title="Node.js">
+    ```bash
+    npm install @opentelemetry/sdk-node \
+      @opentelemetry/exporter-trace-otlp-grpc \
+      @traceloop/node-server-sdk
+    ```
+
+    ```javascript
+    const { NodeSDK } = require('@opentelemetry/sdk-node');
+    const { OTLPTraceExporter } = require('@opentelemetry/exporter-trace-otlp-grpc');
+
+    const sdk = new NodeSDK({
+      traceExporter: new OTLPTraceExporter({
+        url: 'http://<your-signoz-host>:4317',
+        headers: { 'signoz-ingestion-key': '<your-ingestion-key>' },
+      }),
+    });
+    sdk.start();
+    ```
+  </Tab>
+</Tabs>
+
+### Instrument LangChain
+
+```python
+from opentelemetry.instrumentation.langchain import LangchainInstrumentor
+
+LangchainInstrumentor().instrument()
+
+# Your existing LangChain code is now traced automatically
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="gpt-4o")
+response = llm.invoke("Summarize the following text: ...")
+```
+
+### Instrument LlamaIndex
+
+```python
+from opentelemetry.instrumentation.llamaindex import LlamaIndexInstrumentor
+
+LlamaIndexInstrumentor().instrument()
+```
+
+### Add custom spans for any LLM
+
+If your framework is not auto-instrumented, wrap LLM calls manually:
+
+```python
+from opentelemetry import trace
+
+tracer = trace.get_tracer("my-llm-service")
+
+with tracer.start_as_current_span("llm.completion") as span:
+    span.set_attribute("llm.model", "gpt-4o")
+    span.set_attribute("llm.prompt_tokens", prompt_token_count)
+
+    response = call_your_llm(prompt)
+
+    span.set_attribute("llm.completion_tokens", response.usage.completion_tokens)
+    span.set_attribute("llm.total_tokens", response.usage.total_tokens)
+    span.set_attribute("llm.finish_reason", response.choices[0].finish_reason)
+```
+
+## Key span attributes
+
+The following attributes appear on LLM spans and are queryable in SigNoz:
+
+| Attribute | Description |
+|---|---|
+| `llm.model` | Model name (e.g. `gpt-4o`, `claude-3-opus`) |
+| `llm.prompt_tokens` | Number of tokens in the prompt |
+| `llm.completion_tokens` | Number of tokens in the response |
+| `llm.total_tokens` | Sum of prompt and completion tokens |
+| `llm.finish_reason` | Why the model stopped (`stop`, `length`, `content_filter`) |
+| `llm.request.type` | Request type (`chat`, `completion`, `embedding`) |
+| `gen_ai.usage.prompt_tokens` | GenAI semantic convention for prompt tokens |
+| `gen_ai.usage.completion_tokens` | GenAI semantic convention for completion tokens |
+
+<Tip>
+  The [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) standardize attribute names across frameworks. Instrumentation libraries that follow this spec use `gen_ai.*` prefixes.
+</Tip>
+
+## Analyze LLM traces in SigNoz
+
+### Search traces
+
+1. Navigate to **Traces** in the SigNoz sidebar.
+2. In the filter bar, add a filter: `span.name contains "llm"` or `service.name = <your-service>`.
+3. Click any span to inspect the full trace, including the prompt and response payload if captured.
+
+### View token usage over time
+
+1. Navigate to **Metrics Explorer**.
+2. Select the metric `llm.total_tokens` (or `gen_ai.usage.total_tokens`).
+3. Group by `llm.model` or `service.name` to compare usage across models and services.
+
+## Create a dashboard for LLM metrics
+
+<Steps>
+  <Step title="Open Dashboards">
+    Navigate to **Dashboards** and click **New dashboard**.
+  </Step>
+  <Step title="Add a token usage panel">
+    Add a **Time Series** panel. In the query builder:
+    - Set **Data source** to `Metrics`
+    - Select `llm.total_tokens` as the metric
+    - Set aggregation to `sum`
+    - Group by `llm.model`
+  </Step>
+  <Step title="Add a latency panel">
+    Add another panel with:
+    - Data source: `Traces`
+    - Filter by the span name for your LLM calls
+    - Aggregation: `p95(duration_nano)`
+  </Step>
+  <Step title="Add a cost panel">
+    To estimate cost, create a **Value** panel using a formula widget. Multiply total tokens by the per-token rate for your model.
+  </Step>
+  <Step title="Save the dashboard">
+    Click **Save** and name the dashboard (e.g. `LLM Overview`).
+  </Step>
+</Steps>
+
+## Set alerts
+
+### Alert on token usage
+
+<Steps>
+  <Step title="Open Alerts">
+    Navigate to **Alerts** and click **New alert**.
+  </Step>
+  <Step title="Configure the query">
+    - Set **Signal type** to `Metrics`
+    - Select metric `llm.total_tokens`
+    - Set aggregation: `sum` over a rolling `1h` window
+  </Step>
+  <Step title="Set the threshold">
+    Enter a value that represents your budget limit (for example, `1000000` tokens per hour). Set **Condition** to `> threshold`.
+  </Step>
+  <Step title="Configure notification">
+    Select a notification channel (Slack, PagerDuty, webhook, or email) and click **Save**.
+  </Step>
+</Steps>
+
+### Alert on elevated error rate
+
+```
+# Example alert condition (set in the query builder)
+# Signal: Traces
+# Filter: service.name = "my-llm-service" AND has_error = true
+# Aggregation: count over 5 min window
+# Condition: > 10
+```
+
+<AccordionGroup>
+  <Accordion title="Why am I not seeing token attributes on my spans?">
+    Token attributes depend on the instrumentation library reporting them. Check that you are using a version that supports the GenAI semantic conventions. You can also add token counts manually using `span.set_attribute()` after receiving the response.
+  </Accordion>
+  <Accordion title="How do I capture prompt and response content?">
+    Some instrumentation libraries redact prompt/response content by default for privacy. Set the environment variable `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true` to enable content capture. Handle this data carefully in production.
+  </Accordion>
+  <Accordion title="Can I track cost per user or tenant?">
+    Add a custom attribute such as `user.id` or `tenant.id` to each LLM span. You can then group by that attribute in dashboards and alerts.
+  </Accordion>
+</AccordionGroup>

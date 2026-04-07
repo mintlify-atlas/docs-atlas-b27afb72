@@ -1,0 +1,344 @@
+---
+title: "Instrument Go"
+description: "Add OpenTelemetry tracing to a Go application and send data to SigNoz."
+---
+
+This guide shows you how to instrument a Go application with OpenTelemetry. Go requires explicit SDK initialization and does not support zero-code auto-instrumentation. However, the `otelhttp` and `otelgrpc` contrib packages wrap standard library handlers to generate spans automatically.
+
+## Prerequisites
+
+- Go 1.21 or later
+- A running SigNoz instance — see [Self-Hosting with Docker](/self-hosting/docker) or use [SigNoz Cloud](https://signoz.io/teams/)
+
+## Step 1: Install packages
+
+```bash
+go get go.opentelemetry.io/otel \
+       go.opentelemetry.io/otel/trace \
+       go.opentelemetry.io/otel/sdk/trace \
+       go.opentelemetry.io/otel/sdk/resource \
+       go.opentelemetry.io/otel/exporters/otlp/otlptrace \
+       go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc \
+       go.opentelemetry.io/otel/semconv/v1.21.0 \
+       go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp \
+       google.golang.org/grpc
+```
+
+Or add them to `go.mod` via `go get`:
+
+```bash
+go get go.opentelemetry.io/otel@latest
+go get go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@latest
+```
+
+## Step 2: Initialize the trace provider
+
+Create a `tracing.go` file (or add to your `main` package) to set up the OTLP exporter and trace provider:
+
+```go tracing.go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.21.0"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+// initTracer sets up the OpenTelemetry trace provider and returns a shutdown function.
+func initTracer(ctx context.Context) (func(context.Context) error, error) {
+	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	if endpoint == "" {
+		endpoint = "localhost:4317"
+	}
+
+	serviceName := os.Getenv("OTEL_SERVICE_NAME")
+	if serviceName == "" {
+		serviceName = "my-go-service"
+	}
+
+	// Set up the gRPC connection to the SigNoz collector
+	conn, err := grpc.NewClient(
+		endpoint,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create gRPC connection: %w", err)
+	}
+
+	// Create the OTLP exporter
+	exporter, err := otlptracegrpc.New(ctx, otlptracegrpc.WithGRPCConn(conn))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create OTLP exporter: %w", err)
+	}
+
+	// Define resource attributes (service name, environment, etc.)
+	res, err := resource.New(ctx,
+		resource.WithAttributes(
+			semconv.ServiceName(serviceName),
+		),
+		resource.WithFromEnv(), // reads OTEL_RESOURCE_ATTRIBUTES
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create resource: %w", err)
+	}
+
+	// Create the trace provider with a batch span processor
+	tp := sdktrace.NewTracerProvider(
+		sdktrace.WithBatcher(exporter,
+			sdktrace.WithMaxExportBatchSize(512),
+			sdktrace.WithBatchTimeout(5*time.Second),
+		),
+		sdktrace.WithResource(res),
+		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+	)
+
+	// Register the trace provider and propagator globally
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+
+	return tp.Shutdown, nil
+}
+```
+
+## Step 3: Initialize tracing in `main`
+
+```go main.go
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Initialize the trace provider
+	shutdown, err := initTracer(ctx)
+	if err != nil {
+		log.Fatalf("failed to initialize tracer: %v", err)
+	}
+	defer func() {
+		if err := shutdown(context.Background()); err != nil {
+			log.Printf("error shutting down tracer: %v", err)
+		}
+	}()
+
+	// Register HTTP handlers
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", homeHandler)
+	mux.HandleFunc("/users", usersHandler)
+
+	// Wrap the mux with otelhttp to instrument all incoming requests
+	handler := otelhttp.NewHandler(mux, "http-server")
+
+	log.Println("Starting server on :8080")
+	if err := http.ListenAndServe(":8080", handler); err != nil {
+		log.Fatalf("server error: %v", err)
+	}
+}
+
+func homeHandler(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte("Hello, world!"))
+}
+
+func usersHandler(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte(`{"users":[]}`))
+}
+```
+
+## Step 4: Configure environment variables
+
+```bash
+export OTEL_SERVICE_NAME="my-go-service"
+export OTEL_EXPORTER_OTLP_ENDPOINT="localhost:4317"
+export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production,service.version=1.0.0"
+```
+
+<Note>
+  For gRPC, the endpoint should not include the `http://` scheme — use `localhost:4317`, not `http://localhost:4317`. The `otlptracegrpc` client handles the connection protocol.
+</Note>
+
+## HTTP handler instrumentation
+
+The `otelhttp` package wraps HTTP handlers and creates a span for each incoming request. There are two ways to use it:
+
+### Wrap the entire mux (recommended)
+
+```go
+handler := otelhttp.NewHandler(mux, "http-server")
+http.ListenAndServe(":8080", handler)
+```
+
+This creates a span for every route. The span name uses the operation name `"http-server"` by default; you can customize this per route.
+
+### Wrap individual handlers
+
+For per-route operation names:
+
+```go
+mux.Handle("/users", otelhttp.NewHandler(http.HandlerFunc(usersHandler), "GET /users"))
+mux.Handle("/orders", otelhttp.NewHandler(http.HandlerFunc(ordersHandler), "GET /orders"))
+```
+
+## Manual span creation
+
+Retrieve the tracer from the global provider and create custom spans:
+
+```go
+package orders
+
+import (
+	"context"
+	"fmt"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+)
+
+var tracer = otel.Tracer("com.example/orders")
+
+func ProcessOrder(ctx context.Context, orderID string) error {
+	ctx, span := tracer.Start(ctx, "ProcessOrder")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("order.id", orderID),
+		attribute.String("order.source", "api"),
+	)
+
+	if err := validateOrder(ctx, orderID); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return fmt.Errorf("validation failed: %w", err)
+	}
+
+	if err := chargePayment(ctx, orderID); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return fmt.Errorf("payment failed: %w", err)
+	}
+
+	span.SetAttributes(attribute.String("order.status", "confirmed"))
+	return nil
+}
+
+func validateOrder(ctx context.Context, orderID string) error {
+	// The context carries the parent span; child spans are automatically parented
+	_, span := tracer.Start(ctx, "validateOrder")
+	defer span.End()
+
+	span.SetAttributes(attribute.String("order.id", orderID))
+	// ... validation logic
+	return nil
+}
+
+func chargePayment(ctx context.Context, orderID string) error {
+	_, span := tracer.Start(ctx, "chargePayment")
+	defer span.End()
+
+	span.SetAttributes(attribute.String("order.id", orderID))
+	// ... payment logic
+	return nil
+}
+```
+
+### Adding span events
+
+```go
+span.AddEvent("cache.miss", trace.WithAttributes(
+    attribute.String("cache.key", key),
+))
+span.AddEvent("db.query.start")
+```
+
+## HTTP/Protobuf exporter (alternative)
+
+If you prefer HTTP over gRPC, use the `otlptracehttp` exporter:
+
+```bash
+go get go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp
+```
+
+```go
+import "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+
+exporter, err := otlptracehttp.New(ctx,
+    otlptracehttp.WithEndpoint("localhost:4318"),
+    otlptracehttp.WithInsecure(),
+)
+```
+
+<Note>
+  For HTTP, the endpoint should be `localhost:4318` (without `http://`). The `otlptracehttp` client constructs the full URL internally.
+</Note>
+
+## Propagating context across goroutines
+
+When spawning goroutines, pass the context explicitly to preserve trace context:
+
+```go
+func handleRequest(ctx context.Context) {
+	ctx, span := tracer.Start(ctx, "handleRequest")
+	defer span.End()
+
+	// Pass ctx to goroutines so child spans remain in the same trace
+	go func(ctx context.Context) {
+		_, childSpan := tracer.Start(ctx, "background-task")
+		defer childSpan.End()
+		// ... work
+	}(ctx)
+}
+```
+
+## Verify data in SigNoz
+
+<Steps>
+  <Step title="Start your application">
+    Run your Go application with the environment variables set.
+  </Step>
+  <Step title="Send requests">
+    Make a few HTTP requests to generate trace data.
+  </Step>
+  <Step title="Open SigNoz UI">
+    Navigate to **Services**. Your service (from `OTEL_SERVICE_NAME`) should appear within a minute.
+  </Step>
+  <Step title="Explore traces">
+    Click your service and open **Traces** to see spans, attributes, and timing information.
+  </Step>
+</Steps>
+
+<Warning>
+  If no data appears, check that the gRPC port `4317` (or HTTP port `4318`) is accessible from your application host. The `otlptracegrpc` connection is lazy — errors are not surfaced until the first export attempt. Enable debug logging by setting `OTEL_LOG_LEVEL=debug`.
+</Warning>
+
+## Summary of environment variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `OTEL_SERVICE_NAME` | Service name shown in SigNoz | `unknown_service` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP endpoint (no scheme for gRPC) | `localhost:4317` |
+| `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes | — |
+| `OTEL_TRACES_SAMPLER` | Sampling strategy | `parentbased_always_on` |
+| `OTEL_LOG_LEVEL` | SDK log level (`debug`, `info`, `warn`, `error`) | `info` |

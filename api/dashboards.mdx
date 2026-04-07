@@ -1,0 +1,326 @@
+---
+title: "Dashboards API"
+description: "Create, read, update, delete, and publicly share SigNoz dashboards via the REST API."
+---
+
+The Dashboards API provides full CRUD operations for dashboards and supports public sharing with optional time-range controls.
+
+<Note>
+**VIEWER** role is required to read dashboards. **EDITOR** role is required to create, update, or delete them. **ADMIN** role is required for public sharing operations.
+</Note>
+
+---
+
+## List dashboards
+
+`GET /api/v1/dashboards`
+
+Returns all dashboards visible to the authenticated user.
+
+```bash
+curl https://<your-signoz-host>/api/v1/dashboards \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### Response
+
+<ResponseField name="data" type="array">
+  Array of dashboard objects.
+
+  <Expandable title="dashboard object">
+    <ResponseField name="id" type="string">Unique identifier.</ResponseField>
+    <ResponseField name="createdAt" type="string">ISO 8601 creation timestamp.</ResponseField>
+    <ResponseField name="updatedAt" type="string">ISO 8601 last update timestamp.</ResponseField>
+    <ResponseField name="createdBy" type="string">User ID of the creator.</ResponseField>
+    <ResponseField name="updatedBy" type="string">User ID of the last editor.</ResponseField>
+    <ResponseField name="locked" type="boolean">Whether the dashboard is locked from editing.</ResponseField>
+    <ResponseField name="data" type="object">Dashboard definition. An arbitrary JSON object containing the title, description, variables, and panel configurations.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## Get a dashboard
+
+`GET /api/v1/dashboards/{id}`
+
+<ParamField path="id" type="string" required>
+  Dashboard ID.
+</ParamField>
+
+```bash
+curl https://<your-signoz-host>/api/v1/dashboards/abc123 \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+---
+
+## Create a dashboard
+
+`POST /api/v1/dashboards`
+
+Creates a new dashboard. The `data` field is an arbitrary JSON object that stores the full dashboard definition including panels and variables.
+
+### Request body
+
+<ParamField body="data" type="object" required>
+  The dashboard definition object. Must contain at minimum a `title` field. All other fields (panels, variables, time settings) are stored as-is.
+
+  <Expandable title="common data fields">
+    <ParamField body="title" type="string" required>
+      Dashboard title displayed in the UI.
+    </ParamField>
+
+    <ParamField body="description" type="string">
+      Optional description of the dashboard's purpose.
+    </ParamField>
+
+    <ParamField body="tags" type="array">
+      Array of tag strings for organization.
+    </ParamField>
+
+    <ParamField body="variables" type="object">
+      Dashboard template variables. Keys are variable names, values are variable configuration objects.
+    </ParamField>
+
+    <ParamField body="panels" type="array">
+      Array of panel definition objects. Each panel has an `id`, `title`, `type`, and a query configuration.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/dashboards \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "data": {
+      "title": "Service Overview",
+      "description": "Key metrics and traces for all services",
+      "tags": ["production", "services"],
+      "panels": [
+        {
+          "id": "panel-1",
+          "title": "Request Rate",
+          "type": "graph",
+          "query": {
+            "queryType": "builder",
+            "builderQueries": {
+              "A": {
+                "queryName": "A",
+                "dataSource": "metrics",
+                "aggregateOperator": "rate",
+                "aggregateAttribute": {
+                  "key": "http.server.duration.count"
+                },
+                "stepInterval": 60
+              }
+            }
+          }
+        }
+      ]
+    }
+  }'
+```
+
+### Response
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "abc123",
+    "createdAt": "2022-01-01T00:00:00Z",
+    "updatedAt": "2022-01-01T00:00:00Z",
+    "createdBy": "user-id",
+    "updatedBy": "user-id",
+    "locked": false,
+    "data": { "title": "Service Overview", "..." : "..." }
+  }
+}
+```
+
+---
+
+## Update a dashboard
+
+`PUT /api/v1/dashboards/{id}`
+
+Replaces the dashboard definition. Include the full `data` object.
+
+<ParamField path="id" type="string" required>
+  Dashboard ID.
+</ParamField>
+
+<ParamField body="data" type="object" required>
+  The complete updated dashboard definition.
+</ParamField>
+
+```bash
+curl -X PUT https://<your-signoz-host>/api/v1/dashboards/abc123 \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "data": {
+      "title": "Service Overview (Updated)",
+      "panels": [ ... ]
+    }
+  }'
+```
+
+---
+
+## Delete a dashboard
+
+`DELETE /api/v1/dashboards/{id}`
+
+<Warning>
+Deleting a dashboard is permanent. There is no soft delete or recycle bin.
+</Warning>
+
+```bash
+curl -X DELETE https://<your-signoz-host>/api/v1/dashboards/abc123 \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+---
+
+## Lock or unlock a dashboard
+
+`PUT /api/v1/dashboards/{id}/lock`
+
+Toggles the locked state of a dashboard. Locked dashboards cannot be edited from the UI.
+
+<ParamField path="id" type="string" required>
+  Dashboard ID.
+</ParamField>
+
+```bash
+curl -X PUT https://<your-signoz-host>/api/v1/dashboards/abc123/lock \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"locked": true}'
+```
+
+---
+
+## Public sharing
+
+Dashboards can be shared publicly without requiring authentication. A public dashboard has its own URL path and optional time-range restrictions.
+
+### Create public sharing config
+
+`POST /api/v1/dashboards/{id}/public`
+
+Enables public sharing for a dashboard. Returns an ID that can be used to construct the public URL.
+
+<ParamField path="id" type="string" required>
+  Dashboard ID.
+</ParamField>
+
+<ParamField body="defaultTimeRange" type="string">
+  Default time range shown to unauthenticated viewers (e.g., `"1h"`, `"24h"`).
+</ParamField>
+
+<ParamField body="timeRangeEnabled" type="boolean">
+  If `true`, viewers can change the time range. If `false`, the time range is fixed to `defaultTimeRange`.
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/dashboards/abc123/public \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "defaultTimeRange": "1h",
+    "timeRangeEnabled": false
+  }'
+```
+
+```json
+{
+  "status": "success",
+  "data": {"id": "public-share-id"}
+}
+```
+
+### Get public sharing config
+
+`GET /api/v1/dashboards/{id}/public`
+
+Returns the current public sharing configuration for a dashboard.
+
+```bash
+curl https://<your-signoz-host>/api/v1/dashboards/abc123/public \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### Response
+
+<ResponseField name="data" type="object">
+  <Expandable title="properties">
+    <ResponseField name="publicPath" type="string">The public URL path for the shared dashboard.</ResponseField>
+    <ResponseField name="defaultTimeRange" type="string">The default time range for public viewers.</ResponseField>
+    <ResponseField name="timeRangeEnabled" type="boolean">Whether public viewers can change the time range.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Update public sharing config
+
+`PUT /api/v1/dashboards/{id}/public`
+
+Updates the public sharing settings without disabling sharing.
+
+```bash
+curl -X PUT https://<your-signoz-host>/api/v1/dashboards/abc123/public \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "defaultTimeRange": "6h",
+    "timeRangeEnabled": true
+  }'
+```
+
+### Disable public sharing
+
+`DELETE /api/v1/dashboards/{id}/public`
+
+Disables public sharing. Any existing public links will stop working.
+
+```bash
+curl -X DELETE https://<your-signoz-host>/api/v1/dashboards/abc123/public \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+---
+
+## Access public dashboard data
+
+These endpoints do not require authentication and are used by the public dashboard viewer.
+
+### Get public dashboard definition
+
+`GET /api/v1/public/dashboards/{id}`
+
+Returns a sanitized version of the dashboard definition for the public viewer.
+
+```bash
+curl https://<your-signoz-host>/api/v1/public/dashboards/public-share-id
+```
+
+### Get public widget query results
+
+`GET /api/v1/public/dashboards/{id}/widgets/{idx}/query_range`
+
+Returns query results for a single widget on a public dashboard.
+
+<ParamField path="id" type="string" required>
+  Public dashboard ID.
+</ParamField>
+
+<ParamField path="idx" type="string" required>
+  Widget index within the dashboard.
+</ParamField>
+
+```bash
+curl "https://<your-signoz-host>/api/v1/public/dashboards/public-share-id/widgets/0/query_range"
+```

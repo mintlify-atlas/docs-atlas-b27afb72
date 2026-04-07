@@ -1,0 +1,285 @@
+---
+title: "Instrument Python"
+description: "Add OpenTelemetry tracing to a Python application and send data to SigNoz."
+---
+
+This guide shows you how to instrument a Python application with OpenTelemetry and export traces to SigNoz. The `opentelemetry-instrument` CLI provides zero-code auto-instrumentation for Django, Flask, FastAPI, SQLAlchemy, and many other libraries.
+
+## Prerequisites
+
+- Python 3.7 or later
+- `pip` package manager
+- A running SigNoz instance — see [Self-Hosting with Docker](/self-hosting/docker) or use [SigNoz Cloud](https://signoz.io/teams/)
+
+## Step 1: Install the OpenTelemetry packages
+
+<CodeGroup>
+
+```bash pip
+pip install opentelemetry-distro opentelemetry-exporter-otlp
+```
+
+```bash pip (with constraints)
+pip install \
+  opentelemetry-distro \
+  opentelemetry-exporter-otlp \
+  opentelemetry-exporter-otlp-proto-http \
+  opentelemetry-exporter-otlp-proto-grpc
+```
+
+</CodeGroup>
+
+- `opentelemetry-distro` installs the OpenTelemetry SDK and the `opentelemetry-bootstrap` and `opentelemetry-instrument` CLI tools.
+- `opentelemetry-exporter-otlp` installs both the gRPC and HTTP OTLP exporters.
+
+## Step 2: Auto-detect and install instrumentation libraries
+
+Run `opentelemetry-bootstrap` to scan your installed packages and automatically install the matching OpenTelemetry instrumentation libraries:
+
+```bash
+opentelemetry-bootstrap -a install
+```
+
+This command detects packages like `django`, `flask`, `fastapi`, `sqlalchemy`, `requests`, `redis`, and installs the corresponding `opentelemetry-instrumentation-*` packages.
+
+<Tip>
+  Run `opentelemetry-bootstrap -a requirements` to print the list of packages it would install, without actually installing them. Useful for reviewing dependencies before adding them to `requirements.txt`.
+</Tip>
+
+## Step 3: Run your application with the `opentelemetry-instrument` CLI
+
+Prefix your normal start command with `opentelemetry-instrument` and set the required environment variables:
+
+<Tabs>
+  <Tab title="Django">
+    ```bash
+    OTEL_SERVICE_NAME=my-django-app \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 \
+    OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
+    opentelemetry-instrument python manage.py runserver
+    ```
+  </Tab>
+  <Tab title="Flask">
+    ```bash
+    OTEL_SERVICE_NAME=my-flask-app \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 \
+    OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
+    opentelemetry-instrument flask run
+    ```
+  </Tab>
+  <Tab title="Gunicorn">
+    ```bash
+    OTEL_SERVICE_NAME=my-app \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 \
+    OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
+    opentelemetry-instrument gunicorn myapp.wsgi:application
+    ```
+  </Tab>
+  <Tab title="Uvicorn / FastAPI">
+    ```bash
+    OTEL_SERVICE_NAME=my-fastapi-app \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 \
+    OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
+    opentelemetry-instrument uvicorn main:app --host 0.0.0.0 --port 8000
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  The `opentelemetry-instrument` CLI injects the SDK and all detected instrumentations into your process at startup. No changes to your application source code are required for auto-instrumentation.
+</Note>
+
+## Step 4: Configure environment variables
+
+Set these variables in your shell, `.env` file, or deployment configuration:
+
+```bash
+export OTEL_SERVICE_NAME="my-python-service"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4317"
+export OTEL_EXPORTER_OTLP_PROTOCOL="grpc"
+export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production,service.version=1.0.0"
+```
+
+To use HTTP/Protobuf instead of gRPC:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318"
+export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
+```
+
+## SDK-based setup (without the CLI)
+
+If you cannot use the `opentelemetry-instrument` CLI — for example, in a serverless environment — initialize the SDK directly in your application code.
+
+```python tracing.py
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+import os
+
+resource = Resource(attributes={
+    SERVICE_NAME: os.getenv("OTEL_SERVICE_NAME", "my-python-service"),
+})
+
+provider = TracerProvider(resource=resource)
+
+otlp_exporter = OTLPSpanExporter(
+    endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"),
+)
+
+provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
+trace.set_tracer_provider(provider)
+```
+
+Import this module at the very top of your application entry point, before any other imports:
+
+```python app.py
+import tracing  # must be first
+
+from flask import Flask
+
+app = Flask(__name__)
+
+@app.route("/")
+def index():
+    return "Hello, world!"
+```
+
+## Django example
+
+Install Django instrumentation (if not already done by `opentelemetry-bootstrap`):
+
+```bash
+pip install opentelemetry-instrumentation-django
+```
+
+In `manage.py` or your WSGI/ASGI entry point, import the tracing setup:
+
+```python manage.py
+#!/usr/bin/env python
+import os
+import sys
+
+# Initialize tracing before Django loads
+import tracing  # noqa: F401
+
+def main():
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'myproject.settings')
+    from django.core.management import execute_from_command_line
+    execute_from_command_line(sys.argv)
+
+if __name__ == '__main__':
+    main()
+```
+
+## Flask example
+
+```python app.py
+import tracing  # initialize OpenTelemetry first
+
+from flask import Flask
+from opentelemetry.instrumentation.flask import FlaskInstrumentor
+
+app = Flask(__name__)
+
+# Instrument Flask — creates spans for every incoming request automatically
+FlaskInstrumentor().instrument_app(app)
+
+@app.route("/")
+def home():
+    return "Hello from Flask!"
+
+@app.route("/health")
+def health():
+    return {"status": "ok"}
+```
+
+## Manual span creation
+
+Use the OpenTelemetry API to create custom spans around your own code:
+
+```python
+from opentelemetry import trace
+
+tracer = trace.get_tracer(__name__)
+
+def process_payment(order_id: str, amount: float):
+    with tracer.start_as_current_span("process_payment") as span:
+        span.set_attribute("order.id", order_id)
+        span.set_attribute("payment.amount", amount)
+        span.set_attribute("payment.currency", "USD")
+
+        try:
+            result = charge_payment_gateway(order_id, amount)
+            span.set_attribute("payment.status", result.status)
+            return result
+        except Exception as e:
+            span.record_exception(e)
+            span.set_status(trace.StatusCode.ERROR, str(e))
+            raise
+```
+
+### Adding events
+
+```python
+with tracer.start_as_current_span("load_user") as span:
+    span.add_event("cache.lookup.start")
+    user = cache.get(user_id)
+    if user is None:
+        span.add_event("cache.miss", {"cache.key": user_id})
+        user = db.query_user(user_id)
+    span.add_event("user.loaded")
+```
+
+### Nested spans
+
+Child spans are created inside the context of the parent span and appear nested in the trace view:
+
+```python
+def handle_request(request_id: str):
+    with tracer.start_as_current_span("handle_request") as parent:
+        parent.set_attribute("request.id", request_id)
+
+        with tracer.start_as_current_span("validate_input") as child:
+            child.set_attribute("request.id", request_id)
+            validate(request_id)
+
+        with tracer.start_as_current_span("fetch_data") as child:
+            data = fetch(request_id)
+
+        return data
+```
+
+## Verify data in SigNoz
+
+<Steps>
+  <Step title="Start your application">
+    Run your application with `opentelemetry-instrument` or after importing your tracing setup.
+  </Step>
+  <Step title="Send a request">
+    Make a few HTTP requests to your application to generate trace data.
+  </Step>
+  <Step title="Open SigNoz UI">
+    Navigate to **Services**. Your service name (from `OTEL_SERVICE_NAME`) should appear within a minute.
+  </Step>
+  <Step title="Explore traces">
+    Click your service name, then select **Traces** to see distributed traces with all spans and attributes.
+  </Step>
+</Steps>
+
+<Warning>
+  If no data appears, confirm that `OTEL_EXPORTER_OTLP_ENDPOINT` points to an accessible SigNoz host. Run `curl http://localhost:4317` (gRPC) or `curl http://localhost:4318/v1/traces` (HTTP) to verify connectivity.
+</Warning>
+
+## Summary of environment variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `OTEL_SERVICE_NAME` | Service name shown in SigNoz | `unknown_service` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP endpoint URL | `http://localhost:4317` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` or `http/protobuf` | `grpc` |
+| `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes | — |
+| `OTEL_TRACES_SAMPLER` | Sampling strategy | `parentbased_always_on` |
+| `OTEL_PYTHON_LOG_CORRELATION` | Add trace/span IDs to log records | `false` |

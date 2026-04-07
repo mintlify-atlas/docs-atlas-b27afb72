@@ -1,0 +1,226 @@
+---
+title: "Messaging Queue Monitoring"
+description: "Monitor Kafka and Celery messaging queues in SigNoz — track consumer lag, throughput, task latency, and error rates."
+---
+
+SigNoz provides a dedicated **Messaging Queues** section for monitoring message brokers and task queues. The views surface producer and consumer health, consumer lag, partition-level latency, and drop rates — all derived from metrics and traces your instrumented services send to SigNoz.
+
+Navigate to **Messaging Queues** in the SigNoz sidebar to access these views.
+
+## Kafka monitoring
+
+The Kafka view shows the health of your Kafka producers, consumers, and broker nodes. It contains five sub-views:
+
+<CardGroup cols={2}>
+  <Card title="Consumer lag" icon="gauge">
+    Tracks how far behind each consumer group is from the latest produced offset, broken down by topic and partition.
+  </Card>
+  <Card title="Producer latency" icon="arrow-up">
+    End-to-end produce latency per service, topic, and partition.
+  </Card>
+  <Card title="Partition latency" icon="chart-column">
+    Latency by individual partition, useful for spotting hot partitions.
+  </Card>
+  <Card title="Drop rate" icon="triangle-exclamation">
+    Rate at which messages are dropped or fail to be processed.
+  </Card>
+</CardGroup>
+
+### How to enable Kafka monitoring
+
+You need two data sources:
+
+1. **Traces from producers and consumers** — instrument your application with the OpenTelemetry Kafka messaging instrumentation.
+2. **Metrics from the Kafka broker** — scrape JMX metrics using the OpenTelemetry JMX receiver or Kafka receiver.
+
+#### Instrument producers and consumers
+
+<Tabs>
+  <Tab title="Python (confluent-kafka)">
+    ```bash
+    pip install opentelemetry-instrumentation-confluent-kafka
+    ```
+
+    ```python
+    from opentelemetry.instrumentation.confluent_kafka import ConfluentKafkaInstrumentor
+
+    ConfluentKafkaInstrumentor().instrument()
+    ```
+  </Tab>
+  <Tab title="Java (kafka-clients)">
+    Add the OpenTelemetry Java agent to your service:
+
+    ```bash
+    java -javaagent:opentelemetry-javaagent.jar \
+      -Dotel.exporter.otlp.endpoint=http://<signoz-host>:4317 \
+      -Dotel.service.name=my-kafka-consumer \
+      -jar my-service.jar
+    ```
+
+    The Java agent auto-instruments `kafka-clients` without code changes.
+  </Tab>
+  <Tab title="Go (sarama)">
+    ```go
+    import "go.opentelemetry.io/contrib/instrumentation/github.com/Shopify/sarama/otelsarama"
+
+    // Wrap producer
+    producer, _ = sarama.NewSyncProducer(brokers, config)
+    producer = otelsarama.WrapSyncProducer(config, producer)
+
+    // Wrap consumer group
+    consumer = otelsarama.WrapConsumerGroupHandler(handler)
+    ```
+  </Tab>
+</Tabs>
+
+#### Collect broker metrics
+
+Add the Kafka receiver to your OpenTelemetry Collector:
+
+```yaml
+receivers:
+  kafka_metrics:
+    protocol_version: 2.0.0
+    brokers:
+      - "kafka-broker:9092"
+    collection_interval: 30s
+    topic_match: ".*"
+    group_match: ".*"
+
+exporters:
+  otlp:
+    endpoint: "<your-signoz-host>:4317"
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    metrics:
+      receivers: [kafka_metrics]
+      exporters: [otlp]
+```
+
+### Key Kafka metrics
+
+| Metric | Description |
+|---|---|
+| `kafka.consumer_group.lag` | Number of messages the consumer group is behind the head of the partition |
+| `kafka.consumer_group.offset` | Current committed offset for a consumer group |
+| `kafka.topic.partitions` | Number of partitions in a topic |
+| `kafka.partition.current_offset` | Latest offset for the partition |
+| `kafka.brokers` | Number of active brokers |
+
+<Note>
+  The consumer lag metric uses the attribute keys `group`, `topic`, and `partition` for filtering. The SigNoz Messaging Queues UI reads these attributes to render the consumer lag view.
+</Note>
+
+### Consumer lag view
+
+The consumer lag view charts `max(kafka.consumer_group.lag)` grouped by `group`, `topic`, and `partition`. Use it to:
+
+- Identify consumer groups that are falling behind producers.
+- Click a data point to see the consumer group, topic, and partition details in a side panel.
+- Correlate lag spikes with traces from the consumer service.
+
+### Producer and partition latency views
+
+These views query trace data (not metrics) from spans created by your instrumented producers and consumers. Ensure your services emit traces with the appropriate `messaging.*` span attributes, as specified by the [OpenTelemetry messaging semantic conventions](https://opentelemetry.io/docs/specs/semconv/messaging/).
+
+## Celery monitoring
+
+SigNoz monitors Celery through the trace data emitted by the Celery OpenTelemetry instrumentation. The Celery overview shows task-level request rate, error rate, and latency.
+
+### Enable Celery instrumentation
+
+```bash
+pip install opentelemetry-instrumentation-celery
+```
+
+```python
+from opentelemetry.instrumentation.celery import CeleryInstrumentor
+
+CeleryInstrumentor().instrument()
+```
+
+Celery spans are automatically created for each task execution. Configure the OTLP exporter as described in the [Instrumentation Overview](/instrumentation/overview).
+
+### Celery overview metrics
+
+The overview page shows aggregates across all tasks:
+
+| Widget | Description |
+|---|---|
+| **Request rate** | Tasks executed per second (from trace `rate` aggregation) |
+| **Error rate** | Percentage of tasks with `has_error = true` |
+| **Avg latency** | p95 of `duration_nano` across all tasks |
+
+Click any row in the task table to open a detail panel with time-series graphs for request rate, error percentage (p90/p95/p99), and latency broken down by task name.
+
+### Key Celery span attributes
+
+| Attribute | Description |
+|---|---|
+| `celery.task_name` | Name of the Celery task |
+| `celery.state` | Task result state (`SUCCESS`, `FAILURE`, `RETRY`) |
+| `messaging.destination` | Queue name the task was sent to |
+| `has_error` | Boolean; `true` when the task raised an exception |
+
+## Create alerts for queue issues
+
+### Alert on consumer lag
+
+<Steps>
+  <Step title="Create a new alert">
+    Navigate to **Alerts** and click **New alert**.
+  </Step>
+  <Step title="Configure the query">
+    - Signal type: `Metrics`
+    - Metric: `kafka.consumer_group.lag`
+    - Aggregation: `max` over a `5m` window
+    - Group by: `group`, `topic`
+  </Step>
+  <Step title="Set the threshold">
+    Set **Condition** to `> 10000` (or an appropriate value for your throughput). This fires when any consumer group falls more than 10,000 messages behind.
+  </Step>
+  <Step title="Add a notification channel">
+    Choose Slack, PagerDuty, email, or a webhook endpoint, then click **Save**.
+  </Step>
+</Steps>
+
+### Alert on Celery task error rate
+
+<Steps>
+  <Step title="Create a new alert">
+    Navigate to **Alerts** and click **New alert**.
+  </Step>
+  <Step title="Configure the query">
+    - Signal type: `Traces`
+    - Filter: `celery.task_name != ""` and `has_error = true`
+    - Aggregation: `count` over a `5m` window
+  </Step>
+  <Step title="Set the threshold">
+    Set **Condition** to `> 50` failed tasks per 5-minute window.
+  </Step>
+</Steps>
+
+### Alert on high task latency
+
+```
+Signal type: Traces
+Filter: celery.task_name != ""
+Aggregation: p95(duration_nano) over 5m
+Condition: > 30000000000   # 30 seconds in nanoseconds
+Group by: celery.task_name
+```
+
+<AccordionGroup>
+  <Accordion title="Consumer lag is not appearing in the SigNoz UI">
+    Check the onboarding health check displayed at the top of the Messaging Queues page. The health check verifies that consumers, producers, and broker metrics are all reporting correctly. Missing indicators point to which component is not configured.
+  </Accordion>
+  <Accordion title="Producer and consumer services are not listed">
+    The producer and consumer views rely on trace data with `messaging.*` attributes. Confirm your instrumentation library is writing these attributes and that spans are reaching SigNoz. Use the **Traces** explorer to search for spans with `messaging.system = kafka`.
+  </Accordion>
+  <Accordion title="Celery tasks are visible in Traces but not in the Celery overview">
+    The Celery overview filters on spans from instrumented Celery workers. Verify that `CeleryInstrumentor().instrument()` is called before the Celery worker starts, and that the `celery.task_name` attribute is present on spans.
+  </Accordion>
+</AccordionGroup>

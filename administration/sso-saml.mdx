@@ -1,0 +1,255 @@
+---
+title: "SSO & SAML (Enterprise)"
+description: "Configure Google OAuth, SAML 2.0, and OIDC single sign-on for your SigNoz organization."
+---
+
+<Note>
+  SSO and SAML are **Enterprise** features. They require an active Enterprise license. Contact [support@signoz.io](mailto:support@signoz.io) to enable them for your organization.
+</Note>
+
+Single sign-on (SSO) lets members of your organization log in to SigNoz using your existing identity provider (IdP). SigNoz supports three SSO protocols:
+
+<CardGroup cols={3}>
+  <Card title="Google OAuth" icon="google">
+    For organizations using Google Workspace.
+  </Card>
+  <Card title="SAML 2.0" icon="shield">
+    Works with Okta, Azure AD, JumpCloud, and any SAML 2.0-compliant IdP.
+  </Card>
+  <Card title="OIDC" icon="lock">
+    Works with any OpenID Connect-compliant IdP including Azure AD and Okta.
+  </Card>
+</CardGroup>
+
+## How auth domains work
+
+SigNoz maps SSO configuration to **auth domains** — the email domain of your users (for example `acme.com`). When a user logs in with an email matching a configured domain, SigNoz redirects them to the appropriate IdP automatically.
+
+You configure auth domains under **Settings → Organization Settings → Auth Domains**.
+
+Each auth domain holds:
+- The SSO type (Google, SAML, or OIDC)
+- The provider-specific credentials and endpoints
+- An optional role mapping configuration
+
+## Setting up Google OAuth
+
+### Create a Google OAuth application
+
+<Steps>
+  <Step title="Open Google Cloud Console">
+    Go to the [Google Cloud Console](https://console.cloud.google.com/) and select or create a project.
+  </Step>
+  <Step title="Create OAuth credentials">
+    Navigate to **APIs & Services → Credentials**, click **Create Credentials**, and select **OAuth client ID**. Choose **Web application** as the application type.
+  </Step>
+  <Step title="Add the redirect URI">
+    Under **Authorized redirect URIs**, add your SigNoz callback URL:
+
+    ```text
+    https://<your-signoz-domain>/api/v1/auth/callback
+    ```
+  </Step>
+  <Step title="Copy your credentials">
+    After saving, note the **Client ID** and **Client secret**. You will need these in SigNoz.
+  </Step>
+</Steps>
+
+### Configure Google OAuth in SigNoz
+
+<Steps>
+  <Step title="Open Auth Domains">
+    In SigNoz, go to **Settings → Organization Settings → Auth Domains** and click **Add domain**.
+  </Step>
+  <Step title="Enter your domain">
+    Type your email domain (for example `acme.com`) and set the SSO type to **Google**.
+  </Step>
+  <Step title="Fill in the credentials">
+    | Field | Description |
+    |---|---|
+    | **Client ID** | The OAuth client ID from Google Cloud Console |
+    | **Client secret** | The OAuth client secret from Google Cloud Console |
+  </Step>
+  <Step title="Enable the domain">
+    Toggle **SSO enabled** on and click **Save**.
+  </Step>
+</Steps>
+
+### Optional: Google Workspace group sync
+
+If you want SigNoz to read your Google Workspace groups for role mapping, enable **Fetch groups** and provide:
+
+| Field | Description |
+|---|---|
+| **Service account JSON** | Content of the Google service account credentials file |
+| **Domain to admin email** | Map of workspace domain to the admin email the service account impersonates |
+
+<Warning>
+  Fetching groups requires the Google Admin SDK Directory API to be enabled and the service account to have domain-wide delegation configured.
+</Warning>
+
+## Setting up SAML 2.0
+
+SAML 2.0 works with any compliant IdP. The steps below use Okta as an example; the equivalent settings apply to Azure AD, JumpCloud, and others.
+
+### Collect values from SigNoz first
+
+Before configuring your IdP, you need the SigNoz **Assertion Consumer Service (ACS) URL** and **Entity ID**. Navigate to **Settings → Organization Settings → Auth Domains → Add domain**, set the type to **SAML**, and note the values shown.
+
+Typical values:
+
+| Value | Example |
+|---|---|
+| ACS URL | `https://<your-signoz-domain>/api/v1/auth/saml/callback` |
+| Entity ID | `https://<your-signoz-domain>` |
+
+### Configure your IdP
+
+<Tabs>
+  <Tab title="Okta">
+    <Steps>
+      <Step title="Create a SAML application">
+        In the Okta admin console, go to **Applications → Create App Integration** and select **SAML 2.0**.
+      </Step>
+      <Step title="Set the ACS URL and Entity ID">
+        - **Single sign-on URL**: paste the SigNoz ACS URL
+        - **Audience URI (Entity ID)**: paste the SigNoz Entity ID
+      </Step>
+      <Step title="Configure attribute statements">
+        Add attribute mappings so SigNoz can identify users:
+
+        | Name | Value |
+        |---|---|
+        | `email` | `user.email` |
+        | `name` | `user.displayName` |
+        | `groups` | `appuser.groups` (if using group mapping) |
+      </Step>
+      <Step title="Download the metadata">
+        After saving, go to the **Sign On** tab and copy the **Identity Provider metadata URL**, or download the metadata XML.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Azure AD">
+    <Steps>
+      <Step title="Create an Enterprise Application">
+        In the Azure portal, go to **Azure Active Directory → Enterprise Applications → New application → Create your own application**. Select **Integrate any other application you don't find in the gallery**.
+      </Step>
+      <Step title="Set up Single Sign-On">
+        Open the application, click **Single sign-on**, and select **SAML**.
+      </Step>
+      <Step title="Fill in Basic SAML Configuration">
+        - **Identifier (Entity ID)**: paste the SigNoz Entity ID
+        - **Reply URL (ACS URL)**: paste the SigNoz ACS URL
+      </Step>
+      <Step title="Download the certificate">
+        Under **SAML Certificates**, download the **Certificate (Base64)**. You will paste this into SigNoz.
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+### Enter SAML details in SigNoz
+
+<Steps>
+  <Step title="Open the auth domain form">
+    In SigNoz, go to **Settings → Organization Settings → Auth Domains → Add domain**, enter your email domain, and set the type to **SAML**.
+  </Step>
+  <Step title="Fill in the SAML fields">
+    | Field | Where to find it |
+    |---|---|
+    | **Entity ID** (`samlEntity`) | The `entityID` attribute in your IdP metadata XML |
+    | **SSO endpoint** (`samlIdp`) | The `Location` of `SingleSignOnService` in your IdP metadata XML |
+    | **Certificate** (`samlCert`) | The `X509Certificate` value in your IdP metadata XML |
+  </Step>
+  <Step title="Save and enable">
+    Toggle **SSO enabled** on and click **Save**.
+  </Step>
+</Steps>
+
+<Tip>
+  For JumpCloud and some other providers, you may need to enable **Skip signing AuthN requests** (`insecureSkipAuthNRequestsSigned`). Check whether `WantAuthnRequestsSigned` is set to `false` in your IdP metadata — if it is, enable this option.
+</Tip>
+
+## Setting up OIDC
+
+<Steps>
+  <Step title="Register SigNoz in your IdP">
+    Create a new application in your identity provider and note the **Issuer URL**, **Client ID**, and **Client secret**. Set the redirect URI to:
+
+    ```text
+    https://<your-signoz-domain>/api/v1/auth/callback
+    ```
+  </Step>
+  <Step title="Open the auth domain form in SigNoz">
+    Go to **Settings → Organization Settings → Auth Domains → Add domain**, enter your domain, and set the type to **OIDC**.
+  </Step>
+  <Step title="Fill in the OIDC fields">
+    | Field | Description |
+    |---|---|
+    | **Issuer** | The IdP's discovery URL, for example `https://accounts.google.com` or your Azure tenant URL |
+    | **Issuer alias** | (Optional) Override the issuer URL if your provider returns a different value in `.well-known/openid-configuration`. Needed for Azure AD and Oracle IDCS. |
+    | **Client ID** | Your application's client ID |
+    | **Client secret** | Your application's client secret |
+  </Step>
+  <Step title="Enable and save">
+    Toggle **SSO enabled** on and click **Save**.
+  </Step>
+</Steps>
+
+## Role mapping
+
+By default, SSO users are assigned the **Viewer** role when they first log in. You can override this with role mapping.
+
+Role mapping is configured per auth domain and supports two strategies:
+
+<CardGroup cols={2}>
+  <Card title="Group-based mapping" icon="users">
+    Map IdP groups to SigNoz roles. A user is assigned the highest role found among all their groups.
+  </Card>
+  <Card title="Role attribute mapping" icon="tag">
+    Read the SigNoz role directly from a claim or SAML attribute in the token.
+  </Card>
+</CardGroup>
+
+### Configuring role mapping
+
+In the auth domain form, open the **Role mapping** section and configure:
+
+| Setting | Description |
+|---|---|
+| **Default role** | Role assigned to users with no group match. Defaults to `viewer`. |
+| **Group mappings** | Map IdP group names to SigNoz roles (`admin`, `editor`, `viewer`). |
+| **Use role attribute** | When enabled, SigNoz reads the role directly from the token claim instead of using group mappings. |
+
+You also configure how SigNoz reads attributes from the IdP token under **Attribute mapping**:
+
+| Field | Default claim key | Description |
+|---|---|---|
+| Email | `email` | Used to identify the user |
+| Name | `name` | Display name |
+| Groups | `groups` | List of groups the user belongs to |
+| Role | `role` | Role claim (used when **Use role attribute** is on) |
+
+## Troubleshooting SSO
+
+<AccordionGroup>
+  <Accordion title="Users are redirected to the login page instead of the IdP">
+    Verify that the email domain in the auth domain configuration matches the domain portion of your users' email addresses exactly. Check that **SSO enabled** is toggled on for that domain.
+  </Accordion>
+  <Accordion title="SAML callback returns an error">
+    Confirm that:
+    - The ACS URL in your IdP matches exactly the callback URL in SigNoz.
+    - The Entity ID in your IdP matches the value SigNoz shows.
+    - The certificate you pasted is the full Base64-encoded value without the `-----BEGIN CERTIFICATE-----` headers.
+    - If using JumpCloud, enable **Skip signing AuthN requests**.
+  </Accordion>
+  <Accordion title="OIDC fails with an issuer mismatch">
+    Some providers (Azure AD, Oracle IDCS) return a different issuer in the `.well-known/openid-configuration` endpoint than the URL you configure. Set the **Issuer alias** field to the value returned by the discovery endpoint to bypass issuer validation.
+  </Accordion>
+  <Accordion title="New SSO users are all getting the Viewer role">
+    Check your role mapping configuration. If using group-based mapping, make sure the group names match exactly what your IdP sends — they are case-sensitive. Enable **Get user info** in OIDC settings if your IdP returns thin tokens that omit group claims from the ID token.
+  </Accordion>
+  <Accordion title="Google OAuth gives a redirect_uri_mismatch error">
+    The redirect URI registered in Google Cloud Console must match the callback URL exactly, including the scheme (`https://`) and any trailing paths. Verify there are no trailing slashes or typos.
+  </Accordion>
+</AccordionGroup>

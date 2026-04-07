@@ -1,0 +1,119 @@
+---
+title: "Team Management"
+description: "Invite members, manage roles, and configure service accounts for your SigNoz organization."
+---
+
+All team management happens under **Settings** in the SigNoz sidebar. Admins can invite new members, adjust roles, remove users, and create service accounts for programmatic access.
+
+## Roles
+
+SigNoz has three built-in roles. Every member of an organization is assigned exactly one role.
+
+| Role | Description |
+|---|---|
+| **Admin** | Full access to all resources, including settings, billing, and member management. |
+| **Editor** | Can create and modify dashboards, alerts, and other resources, but cannot manage team members or organization settings. |
+| **Viewer** | Read-only access. Can view dashboards, traces, logs, and metrics but cannot create or modify resources. |
+
+<Note>
+  Built-in roles (`signoz-admin`, `signoz-editor`, `signoz-viewer`) cannot be renamed or deleted. Custom roles with fine-grained permissions are available under **Settings → Roles**.
+</Note>
+
+## Inviting team members
+
+<Steps>
+  <Step title="Open Members settings">
+    Go to **Settings → Members** in the left sidebar.
+  </Step>
+  <Step title="Click Invite member">
+    Click the **Invite member** button in the top-right of the Members page.
+  </Step>
+  <Step title="Enter the email address and role">
+    In the modal, type the invitee's email address and select the role they should have — **Admin**, **Editor**, or **Viewer**.
+  </Step>
+  <Step title="Send the invite">
+    Click **Send invite**. The invitee receives an email with a link to create their account.
+  </Step>
+</Steps>
+
+<Tip>
+  You can invite multiple people at once by adding more rows in the invite modal.
+</Tip>
+
+## Viewing pending invites
+
+The Members page shows all members and their status. To filter to only pending invitations, click the **All members** dropdown in the top-left and select **Pending invites**.
+
+Pending invites remain in this list until the user accepts them or an admin resends or removes the invite.
+
+## Managing existing members
+
+Click any member's row in the Members table to open the **Edit member** drawer. From here you can:
+
+- **Change the role**: Select a new role from the dropdown and save.
+- **Remove the member**: Click **Remove member** to revoke their access immediately.
+
+<Warning>
+  Removing a member immediately revokes their access to SigNoz. This action cannot be undone — if you need to re-add them, you must send a new invite.
+</Warning>
+
+## Organization settings
+
+Organization-wide settings are available at **Settings → Organization Settings**.
+
+From this page, admins can:
+
+- Update the **organization display name**.
+- Configure **auth domains** for SSO (see [SSO & SAML](/administration/sso-saml)).
+- Manage **ingestion settings** and API keys for data ingestion.
+
+## Service accounts
+
+Service accounts are non-human identities used for programmatic access to the SigNoz API — for example, to query data from CI/CD pipelines or automation scripts.
+
+Service accounts are managed under **Settings → Service Accounts**.
+
+### Creating a service account
+
+<Steps>
+  <Step title="Open Service Accounts">
+    Go to **Settings → Service Accounts** and click **New Service Account**.
+  </Step>
+  <Step title="Name the service account">
+    Enter a descriptive name that identifies what the account is for (for example, `ci-dashboard-exporter`).
+  </Step>
+  <Step title="Assign a role">
+    Select the role this service account should have. Follow the principle of least privilege — use **Viewer** unless write access is needed.
+  </Step>
+  <Step title="Generate a token">
+    After the account is created, generate an API token. Copy the token immediately — it is only shown once.
+  </Step>
+</Steps>
+
+### Using a service account token
+
+Pass the token in the `Authorization` header for API requests:
+
+```bash
+curl https://<your-signoz-domain>/api/v1/... \
+  -H "Authorization: Bearer <token>"
+```
+
+### Managing service accounts
+
+From the **Service Accounts** page you can:
+
+- **Filter** accounts by status: All, Active, or Deleted.
+- **Search** by name or email.
+- **View token details** and rotate or revoke individual tokens by clicking the account row to open the details drawer.
+- **Delete** a service account to permanently remove its access.
+
+<Note>
+  Deleting a service account immediately invalidates all of its tokens. Any integrations using those tokens will lose access.
+</Note>
+
+## Roles settings
+
+For advanced access control, go to **Settings → Roles** to view all roles in your organization. Admins can create custom roles and assign them fine-grained permissions over specific SigNoz resources.
+
+Custom role names must be lowercase and can contain letters and hyphens only (regex `^[a-z-]{1,50}$`). Built-in managed roles cannot be edited or deleted.

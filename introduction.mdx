@@ -1,0 +1,94 @@
+---
+title: "Introduction"
+description: "SigNoz is an open-source observability platform with logs, metrics, and traces in one place — a cost-effective alternative to Datadog and New Relic."
+---
+
+SigNoz is an open-source, OpenTelemetry-native observability platform that unifies logs, metrics, and traces in a single application. Monitor your applications, spot issues before they occur, and troubleshoot downtime quickly with rich context.
+
+## Why SigNoz?
+
+Most teams cobble together separate tools for logs, metrics, and traces. SigNoz gives you all three signals in one place, with a shared data model that lets you correlate them instantly during an incident.
+
+**Compared to Datadog and New Relic:**
+
+- **No per-host pricing.** SigNoz is open-source and self-hostable. You control the infrastructure costs.
+- **No vendor lock-in.** SigNoz is built on [OpenTelemetry](https://opentelemetry.io/), the open standard for telemetry collection. Your instrumentation works with any OpenTelemetry-compatible backend.
+- **Data stays in your infrastructure.** For teams with compliance or data residency requirements, self-hosting means telemetry data never leaves your environment.
+- **ClickHouse as the datastore.** SigNoz uses ClickHouse — the same columnar database used by Uber and Cloudflare — for extremely fast aggregate queries over high-volume telemetry data.
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="APM" icon="gauge-high" href="/features/apm">
+    Out-of-the-box charts for p99 latency, error rate, Apdex, and operations per second. Monitor database calls and external dependencies from your services.
+  </Card>
+  <Card title="Distributed Tracing" icon="diagram-project" href="/features/traces">
+    Track user requests across microservices. Visualize traces as flamegraphs and Gantt charts. Click any span to see the full trace in context.
+  </Card>
+  <Card title="Log Management" icon="file-lines" href="/features/logs">
+    Centralized log search powered by ClickHouse. Filter logs with quick filters or a query builder, and create charts on log data for dashboards.
+  </Card>
+  <Card title="Metrics & Dashboards" icon="chart-line" href="/features/metrics-dashboards">
+    Ingest metrics from your infrastructure or applications. Build dashboards with time-series, pie charts, bar charts, and more using a query builder or PromQL.
+  </Card>
+  <Card title="Alerts" icon="bell" href="/features/alerts">
+    Set alerts on any telemetry signal — logs, metrics, or traces. Use thresholds, anomaly detection, and alert history to reduce noise and catch real issues.
+  </Card>
+  <Card title="LLM Observability" icon="brain" href="/advanced/llm-observability">
+    Monitor LLM applications in production. Track LLM calls, token usage, prompt and response quality, and performance across your AI workflows.
+  </Card>
+</CardGroup>
+
+## Architecture
+
+SigNoz is composed of four main components:
+
+| Component | Image | Role |
+|---|---|---|
+| **SigNoz** | `signoz/signoz` | Query service and web frontend served from a single binary |
+| **OTel Collector** | `signoz/signoz-otel-collector` | Receives telemetry over OTLP, processes it, and writes to ClickHouse |
+| **ClickHouse** | `clickhouse/clickhouse-server` | Columnar datastore for all traces, logs, and metrics |
+| **ZooKeeper** | `signoz/zookeeper` | Coordinates ClickHouse cluster replication |
+
+```
+Your Application
+     │
+     │ OTLP (gRPC :4317 or HTTP :4318)
+     ▼
+OTel Collector ──────────────────────────────► ClickHouse
+     │                                              │
+     │ (traces, metrics, logs pipelines)            │
+     └──────────────────────────────────────────────┘
+                                                    │
+                                              SigNoz UI & API
+                                               (port 8080)
+```
+
+The OTel Collector accepts data over OTLP from any OpenTelemetry SDK, processes it through configurable pipelines, and writes to ClickHouse. The SigNoz service reads from ClickHouse to power the UI and REST API.
+
+## Supported languages
+
+Any language and framework supported by OpenTelemetry works with SigNoz. First-class instrumentation guides are available for:
+
+Java · Python · Node.js / JavaScript · Go · PHP · .NET · Ruby · Elixir · Rust · Swift
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get SigNoz running with Docker Compose in under 5 minutes
+  </Card>
+  <Card title="Deploy with Docker" icon="docker" href="/self-hosting/docker">
+    Full Docker Compose deployment with configuration options
+  </Card>
+  <Card title="Deploy on Kubernetes" icon="cloud" href="/self-hosting/kubernetes">
+    Deploy SigNoz with Helm on a Kubernetes cluster
+  </Card>
+  <Card title="SigNoz Cloud" icon="sparkles" href="https://signoz.io/teams/">
+    Skip the infrastructure — use the managed cloud service
+  </Card>
+</CardGroup>
+
+<Note>
+  SigNoz is fully open-source under the MIT license. The Community edition is free to self-host. Enterprise features (SSO/SAML, anomaly detection, and more) are available in the Enterprise edition.
+</Note>

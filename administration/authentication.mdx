@@ -1,0 +1,106 @@
+---
+title: "Authentication"
+description: "How to sign up, log in, and manage access to your SigNoz workspace."
+---
+
+SigNoz uses email and password authentication by default. The first user to register creates the organization and becomes the admin. Subsequent users join via an invite link.
+
+## First-time setup
+
+When you deploy SigNoz for the first time, no accounts exist. Navigating to the SigNoz URL takes you to the sign-up page where you create the initial admin account.
+
+<Steps>
+  <Step title="Open the SigNoz URL">
+    Navigate to your SigNoz instance in a browser. You are redirected to the sign-up page automatically.
+  </Step>
+  <Step title="Enter your details">
+    Fill in your **Email address**, **Organization name**, **Password**, and **Confirm password**, then click **Access My Workspace**.
+  </Step>
+  <Step title="Complete onboarding">
+    After account creation you are taken through the organization onboarding flow. Follow the prompts to finish setting up your workspace.
+  </Step>
+</Steps>
+
+<Note>
+  The sign-up page is only available when no organization exists. Once the first admin account is created, new users must be invited.
+</Note>
+
+## Logging in
+
+<Steps>
+  <Step title="Navigate to the login page">
+    Go to your SigNoz URL. If you are not already signed in, you are redirected to the login page.
+  </Step>
+  <Step title="Enter your credentials">
+    Type your **Email address** and **Password**, then press **Enter** or click the login button.
+  </Step>
+  <Step title="Select your organization">
+    If your email is associated with multiple organizations, select the one you want to access.
+  </Step>
+</Steps>
+
+## Invite-based registration
+
+After the initial admin account is created, the sign-up page is disabled. New users must receive an invite before they can create an account.
+
+<Steps>
+  <Step title="Admin sends an invite">
+    An admin goes to **Settings → Members** and clicks **Invite member**. See [Team Management](/administration/team-management) for details.
+  </Step>
+  <Step title="User receives an email">
+    The invited user receives an email containing a unique registration link.
+  </Step>
+  <Step title="User creates their account">
+    The user opens the link, sets a password, and is added to the organization with the role assigned by the admin.
+  </Step>
+</Steps>
+
+<Warning>
+  Invite links are single-use and expire after a period of time. If a link expires, the admin must send a new invite from **Settings → Members**.
+</Warning>
+
+## Password reset
+
+If you forget your password, use the self-service reset flow from the login page.
+
+<Steps>
+  <Step title="Click 'Forgot password'">
+    On the login page, click the **Forgot password** link below the password field.
+  </Step>
+  <Step title="Enter your email">
+    Type the email address associated with your account and submit the form.
+  </Step>
+  <Step title="Check your inbox">
+    Open the password reset email and click the link inside.
+  </Step>
+  <Step title="Set a new password">
+    Enter and confirm your new password on the reset page, then click the confirmation button.
+  </Step>
+</Steps>
+
+## Changing your password
+
+To update your password while logged in:
+
+<Steps>
+  <Step title="Open My Settings">
+    Click your profile icon and select **My Settings**, or navigate to **Settings → My Settings**.
+  </Step>
+  <Step title="Update your password">
+    Locate the password section, enter your current password and new password, then save.
+  </Step>
+</Steps>
+
+## Session management
+
+SigNoz uses short-lived access tokens refreshed automatically in the background. Sessions persist across browser restarts until you explicitly log out or your session is revoked by an admin.
+
+To log out, click your profile icon in the top-right corner and select **Log out**.
+
+<Tip>
+  If you are on a shared machine, always log out when you finish your session.
+</Tip>
+
+## Single sign-on (SSO)
+
+Enterprise plans support Google OAuth, SAML 2.0, and OIDC. See [SSO & SAML](/administration/sso-saml) for configuration instructions.

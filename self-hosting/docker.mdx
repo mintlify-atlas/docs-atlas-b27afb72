@@ -1,0 +1,251 @@
+---
+title: "Deploy with Docker"
+description: "Run a full SigNoz stack on a single host using Docker Compose."
+---
+
+This guide covers a production-ready Docker Compose deployment of SigNoz. It uses a single ClickHouse node and a single ZooKeeper node, which is appropriate for teams that don't need high availability. For a multi-node ClickHouse setup, see the high-availability Compose file described below.
+
+## Prerequisites
+
+- **Docker** 20.10 or later — [Install Docker](https://docs.docker.com/engine/install/)
+- **Docker Compose** v2 — [Install Docker Compose](https://docs.docker.com/compose/install/)
+- **4 GB RAM** minimum (8 GB recommended for production)
+- Ports **8080**, **4317**, and **4318** available on the host
+
+## Installation
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/SigNoz/signoz.git
+    cd signoz/deploy/docker
+    ```
+  </Step>
+
+  <Step title="(Optional) Use the install script">
+    The repository includes an install script that checks your environment, installs Docker if needed, and starts the containers:
+
+    ```bash
+    cd signoz/deploy
+    ./install.sh
+    ```
+
+    The script checks for occupied ports, pulls images, starts containers, and waits until SigNoz is healthy. You can skip this and use `docker compose` directly if you prefer explicit control.
+  </Step>
+
+  <Step title="Start SigNoz with Docker Compose">
+    ```bash
+    cd signoz/deploy/docker
+    docker compose up -d
+    ```
+
+    This starts the full stack defined in `docker-compose.yaml`.
+  </Step>
+
+  <Step title="Wait for services to be healthy">
+    The first startup takes 2–3 minutes while ClickHouse initialises. Monitor progress:
+
+    ```bash
+    docker compose logs -f
+    ```
+
+    Check container status:
+
+    ```bash
+    docker compose ps
+    ```
+
+    Wait until `signoz` and `signoz-clickhouse` both show `healthy`.
+  </Step>
+
+  <Step title="Access the UI">
+    Open `http://localhost:8080` in your browser and create your admin account.
+  </Step>
+</Steps>
+
+## What's deployed
+
+The `docker-compose.yaml` defines the following services:
+
+| Service | Image | Purpose |
+|---|---|---|
+| `init-clickhouse` | `clickhouse/clickhouse-server:25.5.6` | One-time job: installs custom ClickHouse UDFs |
+| `zookeeper-1` | `signoz/zookeeper:3.7.1` | ZooKeeper for ClickHouse replication coordination |
+| `clickhouse` | `clickhouse/clickhouse-server:25.5.6` | Columnar datastore for traces, metrics, and logs |
+| `signoz-telemetrystore-migrator` | `signoz/signoz-otel-collector` | Runs ClickHouse schema migrations on startup |
+| `otel-collector` | `signoz/signoz-otel-collector:v0.144.2` | Receives OTLP data and writes to ClickHouse |
+| `signoz` | `signoz/signoz:v0.117.1` | Query service and web frontend |
+
+All services run on the `signoz-net` Docker network and restart automatically unless explicitly stopped.
+
+## Ports
+
+| Port | Service | Protocol | Description |
+|---|---|---|---|
+| `8080` | `signoz` | HTTP | SigNoz UI and API |
+| `4317` | `otel-collector` | gRPC | OTLP gRPC receiver |
+| `4318` | `otel-collector` | HTTP | OTLP HTTP receiver |
+
+ClickHouse ports (`9000`, `8123`) and ZooKeeper ports are not exposed to the host by default — they are only accessible within the `signoz-net` network.
+
+## Volumes
+
+| Volume | Content |
+|---|---|
+| `signoz-clickhouse` | ClickHouse data files |
+| `signoz-sqlite` | SigNoz application database (users, alerts, dashboards) |
+| `signoz-zookeeper-1` | ZooKeeper data |
+
+<Warning>
+  Deleting these volumes removes all your telemetry data and configuration. Always back up before running `docker compose down -v`.
+</Warning>
+
+## Configuration
+
+### Environment variables
+
+Key environment variables for the `signoz` service:
+
+| Variable | Default | Description |
+|---|---|---|
+| `SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN` | `tcp://clickhouse:9000` | ClickHouse connection string |
+| `SIGNOZ_SQLSTORE_SQLITE_PATH` | `/var/lib/signoz/signoz.db` | Path to the SQLite application database |
+| `SIGNOZ_TOKENIZER_JWT_SECRET` | `secret` | JWT signing secret — **change this in production** |
+| `SIGNOZ_ALERTMANAGER_PROVIDER` | `signoz` | Alert manager backend |
+
+Key environment variables for the `otel-collector` service:
+
+| Variable | Default | Description |
+|---|---|---|
+| `SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN` | `tcp://clickhouse:9000` | ClickHouse connection string |
+| `SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_CLUSTER` | `cluster` | ClickHouse cluster name |
+| `SIGNOZ_OTEL_COLLECTOR_TIMEOUT` | `10m` | Collector operation timeout |
+| `LOW_CARDINAL_EXCEPTION_GROUPING` | `false` | Group exceptions by low-cardinality attributes |
+
+<Warning>
+  Change `SIGNOZ_TOKENIZER_JWT_SECRET` to a secure random value before exposing SigNoz to the internet.
+</Warning>
+
+### Pinning versions
+
+The `VERSION` and `OTELCOL_TAG` environment variables control which image tags are pulled:
+
+```bash
+VERSION=v0.117.1 OTELCOL_TAG=v0.144.2 docker compose up -d
+```
+
+Or set them in a `.env` file in the `deploy/docker` directory:
+
+```bash
+VERSION=v0.117.1
+OTELCOL_TAG=v0.144.2
+```
+
+### Custom OTel Collector config
+
+The OTel Collector configuration is mounted from `deploy/docker/otel-collector-config.yaml`. Edit this file to add receivers, processors, or exporters. The default configuration sets up:
+
+- **OTLP receiver** on gRPC `:4317` and HTTP `:4318`
+- **Prometheus receiver** for internal OTel Collector metrics
+- **Pipelines** for traces, metrics, and logs, all writing to ClickHouse
+
+After editing, restart the collector:
+
+```bash
+docker compose restart otel-collector
+```
+
+## High-availability deployment
+
+For production environments that need redundancy, use the HA Compose file which provisions three ClickHouse nodes and three ZooKeeper nodes:
+
+```bash
+cd signoz/deploy/docker
+docker compose -f docker-compose.ha.yaml up -d
+```
+
+The HA configuration is otherwise identical to the standard deployment.
+
+## Upgrading
+
+<Steps>
+  <Step title="Pull the latest images">
+    ```bash
+    docker compose pull
+    ```
+  </Step>
+  <Step title="Restart the stack">
+    ```bash
+    docker compose up -d
+    ```
+
+    The `signoz-telemetrystore-migrator` container runs automatically on startup and applies any new ClickHouse schema migrations before the collector and UI start.
+  </Step>
+</Steps>
+
+## Stopping and uninstalling
+
+Stop containers, keeping volumes:
+
+```bash
+docker compose down
+```
+
+Stop containers and remove all volumes (deletes all data):
+
+```bash
+docker compose down -v
+```
+
+## Troubleshooting
+
+### Containers not starting
+
+Check logs for a specific service:
+
+```bash
+docker compose logs signoz
+docker compose logs signoz-clickhouse
+docker compose logs signoz-otel-collector
+```
+
+List all containers including exited ones:
+
+```bash
+docker compose ps -a
+```
+
+### Port conflicts
+
+SigNoz requires ports `8080` and `4317` to be free. If another process is using them:
+
+```bash
+# Find what's using port 8080
+lsof -i :8080
+# Find what's using port 4317
+lsof -i :4317
+```
+
+Stop the conflicting service or change the SigNoz port mapping in `docker-compose.yaml`.
+
+### Clickhouse not healthy
+
+The ClickHouse healthcheck pings `0.0.0.0:8123/ping`. If it stays unhealthy:
+
+1. Check available disk space — ClickHouse requires adequate free space to start.
+2. Check memory — ClickHouse needs at least 2 GB of available RAM.
+3. Review ClickHouse logs: `docker compose logs signoz-clickhouse`
+
+### SigNoz UI not loading
+
+If the UI at `http://localhost:8080` returns an error, verify that the `signoz` container is healthy:
+
+```bash
+curl http://localhost:8080/api/v1/health
+```
+
+A `200` response means the service is up. Check browser console errors if the UI still doesn't load.
+
+<Note>
+  For more troubleshooting help, join the [SigNoz Slack community](https://signoz.io/slack) or open an issue on [GitHub](https://github.com/SigNoz/signoz/issues).
+</Note>

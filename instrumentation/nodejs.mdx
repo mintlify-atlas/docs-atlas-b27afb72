@@ -1,0 +1,284 @@
+---
+title: "Instrument Node.js"
+description: "Add OpenTelemetry tracing to a Node.js application and send data to SigNoz."
+---
+
+This guide shows you how to instrument a Node.js application with OpenTelemetry and export traces to SigNoz. Auto-instrumentation covers Express, HTTP, database clients, and more with no code changes. You can also add manual spans to capture custom business logic.
+
+## Prerequisites
+
+- Node.js 14 or later
+- A running SigNoz instance — see [Self-Hosting with Docker](/self-hosting/docker) or use [SigNoz Cloud](https://signoz.io/teams/)
+
+## Step 1: Install packages
+
+<CodeGroup>
+
+```bash npm
+npm install \
+  @opentelemetry/sdk-node \
+  @opentelemetry/auto-instrumentations-node \
+  @opentelemetry/exporter-trace-otlp-http \
+  @opentelemetry/exporter-trace-otlp-grpc \
+  @opentelemetry/resources \
+  @opentelemetry/semantic-conventions
+```
+
+```bash yarn
+yarn add \
+  @opentelemetry/sdk-node \
+  @opentelemetry/auto-instrumentations-node \
+  @opentelemetry/exporter-trace-otlp-http \
+  @opentelemetry/exporter-trace-otlp-grpc \
+  @opentelemetry/resources \
+  @opentelemetry/semantic-conventions
+```
+
+```bash pnpm
+pnpm add \
+  @opentelemetry/sdk-node \
+  @opentelemetry/auto-instrumentations-node \
+  @opentelemetry/exporter-trace-otlp-http \
+  @opentelemetry/exporter-trace-otlp-grpc \
+  @opentelemetry/resources \
+  @opentelemetry/semantic-conventions
+```
+
+</CodeGroup>
+
+## Step 2: Create the tracing setup file
+
+Create a file named `tracing.js` (or `tracing.ts` for TypeScript) in the root of your project. This file must be loaded **before** any other application code.
+
+```javascript tracing.js
+'use strict';
+
+const { NodeSDK } = require('@opentelemetry/sdk-node');
+const { OTLPTraceExporter } = require('@opentelemetry/exporter-trace-otlp-http');
+const { getNodeAutoInstrumentations } = require('@opentelemetry/auto-instrumentations-node');
+const { Resource } = require('@opentelemetry/resources');
+const { SEMRESATTRS_SERVICE_NAME } = require('@opentelemetry/semantic-conventions');
+
+const exporterOptions = {
+  // Use the HTTP/Protobuf endpoint. Replace with your SigNoz host if not running locally.
+  url: process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://localhost:4318/v1/traces',
+};
+
+const traceExporter = new OTLPTraceExporter(exporterOptions);
+
+const sdk = new NodeSDK({
+  resource: new Resource({
+    [SEMRESATTRS_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME || 'my-nodejs-service',
+  }),
+  traceExporter,
+  instrumentations: [
+    getNodeAutoInstrumentations({
+      // Disable noisy instrumentations if needed
+      '@opentelemetry/instrumentation-fs': { enabled: false },
+    }),
+  ],
+});
+
+sdk.start();
+
+// Gracefully shut down the SDK on process exit
+process.on('SIGTERM', () => {
+  sdk.shutdown()
+    .then(() => console.log('Tracing shut down'))
+    .catch((err) => console.error('Error shutting down tracing', err))
+    .finally(() => process.exit(0));
+});
+```
+
+<Note>
+  If you prefer gRPC, replace `OTLPTraceExporter` from `@opentelemetry/exporter-trace-otlp-http` with the one from `@opentelemetry/exporter-trace-otlp-grpc` and set the endpoint to `http://localhost:4317`.
+</Note>
+
+## Step 3: Load the tracing file before your application
+
+Use the `--require` flag to load `tracing.js` before your app entry point:
+
+```bash
+node --require ./tracing.js app.js
+```
+
+Or add it to your `package.json` start script:
+
+```json package.json
+{
+  "scripts": {
+    "start": "node --require ./tracing.js app.js"
+  }
+}
+```
+
+## Step 4: Configure environment variables
+
+```bash
+export OTEL_SERVICE_NAME="my-nodejs-service"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318"
+export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production,service.version=1.0.0"
+```
+
+<Tip>
+  You can set `OTEL_EXPORTER_OTLP_ENDPOINT` to the base URL (without `/v1/traces`). The SDK appends the correct path automatically when using the HTTP exporter.
+</Tip>
+
+## Express.js example
+
+The auto-instrumentation package instruments Express automatically. No additional code is required — just load `tracing.js` before Express starts.
+
+```javascript app.js
+const express = require('express');
+const app = express();
+
+app.get('/', (req, res) => {
+  res.send('Hello, world!');
+});
+
+app.get('/users/:id', async (req, res) => {
+  // All incoming HTTP requests produce spans automatically.
+  // Database calls, downstream HTTP requests, etc. are also captured.
+  const user = await getUserById(req.params.id);
+  res.json(user);
+});
+
+app.listen(3000, () => {
+  console.log('Server running on port 3000');
+});
+```
+
+Start the server with tracing enabled:
+
+```bash
+OTEL_SERVICE_NAME=my-api node --require ./tracing.js app.js
+```
+
+## Manual span creation
+
+Use the OpenTelemetry API to create custom spans for code not covered by auto-instrumentation:
+
+```javascript
+const opentelemetry = require('@opentelemetry/api');
+
+const tracer = opentelemetry.trace.getTracer('my-service-tracer');
+
+async function processOrder(orderId) {
+  // Start a custom span
+  return tracer.startActiveSpan('processOrder', async (span) => {
+    try {
+      // Add attributes to the span
+      span.setAttribute('order.id', orderId);
+      span.setAttribute('order.source', 'web');
+
+      const result = await runBusinessLogic(orderId);
+
+      span.setAttribute('order.status', result.status);
+      return result;
+    } catch (err) {
+      // Record the error on the span
+      span.recordException(err);
+      span.setStatus({ code: opentelemetry.SpanStatusCode.ERROR, message: err.message });
+      throw err;
+    } finally {
+      span.end();
+    }
+  });
+}
+```
+
+### Adding events to a span
+
+```javascript
+span.addEvent('cache.miss', { 'cache.key': cacheKey });
+span.addEvent('order.validated');
+```
+
+### Nested spans
+
+Any spans created inside `startActiveSpan` are automatically parented to the active span, building the trace hierarchy.
+
+```javascript
+async function runBusinessLogic(orderId) {
+  return tracer.startActiveSpan('validateInventory', async (childSpan) => {
+    childSpan.setAttribute('order.id', orderId);
+    const isAvailable = await checkInventory(orderId);
+    childSpan.end();
+    return { status: isAvailable ? 'confirmed' : 'backordered' };
+  });
+}
+```
+
+## TypeScript setup
+
+For TypeScript projects, install the type definitions and use `import` syntax:
+
+<CodeGroup>
+
+```bash npm
+npm install --save-dev @types/node
+```
+
+```bash yarn
+yarn add -D @types/node
+```
+
+</CodeGroup>
+
+```typescript tracing.ts
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
+import { Resource } from '@opentelemetry/resources';
+import { SEMRESATTRS_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
+
+const sdk = new NodeSDK({
+  resource: new Resource({
+    [SEMRESATTRS_SERVICE_NAME]: process.env.OTEL_SERVICE_NAME ?? 'my-nodejs-service',
+  }),
+  traceExporter: new OTLPTraceExporter({
+    url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? 'http://localhost:4318'}/v1/traces`,
+  }),
+  instrumentations: [getNodeAutoInstrumentations()],
+});
+
+sdk.start();
+
+process.on('SIGTERM', () => {
+  sdk.shutdown().finally(() => process.exit(0));
+});
+```
+
+Compile and run with `ts-node` or after building:
+
+```bash
+ts-node --require ./tracing.ts app.ts
+```
+
+## Verify data in SigNoz
+
+<Steps>
+  <Step title="Start your application">
+    Run your application with the `--require ./tracing.js` flag and send a few requests.
+  </Step>
+  <Step title="Open SigNoz UI">
+    Navigate to **Services** in the SigNoz UI. Your service should appear within a minute of sending the first request.
+  </Step>
+  <Step title="Explore traces">
+    Click your service name, then go to **Traces** to see individual request traces with spans, attributes, and timing.
+  </Step>
+</Steps>
+
+<Warning>
+  If your service does not appear in the SigNoz UI, verify that the OTLP endpoint is reachable from your application. Check firewall rules and confirm SigNoz is running on the expected host and port.
+</Warning>
+
+## Summary of environment variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `OTEL_SERVICE_NAME` | Service name shown in SigNoz | `unknown_service` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP base URL | `http://localhost:4318` |
+| `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes | — |
+| `OTEL_TRACES_SAMPLER` | Sampling strategy (e.g., `parentbased_traceidratio`) | `parentbased_always_on` |
+| `OTEL_TRACES_SAMPLER_ARG` | Sampler argument (e.g., `0.1` for 10%) | — |

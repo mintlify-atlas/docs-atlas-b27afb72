@@ -1,0 +1,267 @@
+---
+title: "Deploy on Kubernetes"
+description: "Deploy SigNoz on Kubernetes using the official Helm chart."
+---
+
+This guide walks through deploying SigNoz on a Kubernetes cluster using the official Helm chart. The Helm chart deploys ClickHouse, ZooKeeper, the OTel Collector, and the SigNoz query service and frontend.
+
+## Prerequisites
+
+- **kubectl** 1.25 or later, configured to access your cluster
+- **Helm** 3.8 or later — [Install Helm](https://helm.sh/docs/intro/install/)
+- A Kubernetes cluster with at least:
+  - **3 nodes** (for ClickHouse replication)
+  - **8 GB RAM** total available across the cluster
+  - **50 GB** of persistent storage available (via a StorageClass)
+
+<Tip>
+  For a quick local test, you can use a single-node cluster (e.g., [kind](https://kind.sigs.k8s.io/) or [minikube](https://minikube.sigs.k8s.io/)). Resource requirements are lower for non-replicated setups.
+</Tip>
+
+## Installation
+
+<Steps>
+  <Step title="Add the SigNoz Helm repository">
+    ```bash
+    helm repo add signoz https://charts.signoz.io
+    helm repo update
+    ```
+  </Step>
+
+  <Step title="Create a namespace">
+    ```bash
+    kubectl create namespace platform
+    ```
+  </Step>
+
+  <Step title="Install the chart">
+    Install SigNoz with the release name `my-release` into the `platform` namespace:
+
+    ```bash
+    helm install my-release signoz/signoz \
+      --namespace platform
+    ```
+
+    Helm deploys all components. The first startup takes several minutes while ClickHouse initialises and schema migrations run.
+  </Step>
+
+  <Step title="Check rollout status">
+    Wait for all pods to be ready:
+
+    ```bash
+    kubectl get pods --namespace platform --watch
+    ```
+
+    You should see pods for ClickHouse, ZooKeeper, the OTel Collector, and the SigNoz frontend come up in sequence.
+  </Step>
+
+  <Step title="Access the SigNoz UI">
+    By default, the SigNoz service is not exposed externally. Use port-forwarding to access it locally:
+
+    ```bash
+    kubectl port-forward svc/my-release-frontend 3301:3301 \
+      --namespace platform
+    ```
+
+    Open `http://localhost:3301` in your browser and create your admin account.
+
+    <Note>
+      For a production deployment, configure an Ingress or LoadBalancer service instead of port-forwarding. See [Expose the UI](#expose-the-ui) below.
+    </Note>
+  </Step>
+</Steps>
+
+## Send telemetry data
+
+The OTel Collector listens for OTLP traffic. To send data from applications running in the same cluster, use the in-cluster service address:
+
+| Endpoint | Port | Protocol |
+|---|---|---|
+| `my-release-otel-collector.platform.svc.cluster.local` | `4317` | OTLP gRPC |
+| `my-release-otel-collector.platform.svc.cluster.local` | `4318` | OTLP HTTP |
+
+Set your SDK exporter endpoint to one of these addresses. For example, as a Kubernetes environment variable:
+
+```yaml
+env:
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: "http://my-release-otel-collector.platform.svc.cluster.local:4318"
+  - name: OTEL_SERVICE_NAME
+    value: "my-service"
+```
+
+## Configuration
+
+Pass configuration values to Helm using `--set` flags or a `values.yaml` file.
+
+### Common values
+
+| Value | Default | Description |
+|---|---|---|
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
+| `signoz.replicaCount` | `1` | Number of SigNoz (frontend + query) replicas |
+| `otelCollector.replicaCount` | `1` | Number of OTel Collector replicas |
+| `frontend.service.type` | `ClusterIP` | Kubernetes service type for the UI |
+
+### Using a values file
+
+Create a `values.yaml` file to override defaults:
+
+```yaml
+clickhouse:
+  persistence:
+    size: 100Gi
+
+signoz:
+  replicaCount: 2
+
+otelCollector:
+  replicaCount: 2
+```
+
+Apply it during install:
+
+```bash
+helm install my-release signoz/signoz \
+  --namespace platform \
+  --values values.yaml
+```
+
+Or upgrade an existing release:
+
+```bash
+helm upgrade my-release signoz/signoz \
+  --namespace platform \
+  --values values.yaml
+```
+
+### Expose the UI
+
+To expose SigNoz externally, configure an Ingress. Add the following to your `values.yaml`:
+
+```yaml
+frontend:
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: signoz.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+```
+
+Then upgrade the release:
+
+```bash
+helm upgrade my-release signoz/signoz \
+  --namespace platform \
+  --values values.yaml
+```
+
+<Note>
+  Replace `signoz.example.com` with your actual domain. You'll also need a DNS record pointing to your ingress controller's external IP.
+</Note>
+
+## Resource requirements
+
+The following are baseline resource requests for a production setup:
+
+| Component | CPU Request | Memory Request |
+|---|---|---|
+| ClickHouse (per node) | 500m | 2 Gi |
+| ZooKeeper (per node) | 100m | 256 Mi |
+| OTel Collector | 200m | 512 Mi |
+| SigNoz | 200m | 512 Mi |
+
+Adjust these based on your ingestion volume. High-throughput environments will need larger ClickHouse nodes.
+
+## Upgrading
+
+<Steps>
+  <Step title="Update the Helm repository">
+    ```bash
+    helm repo update
+    ```
+  </Step>
+  <Step title="Check the available chart versions">
+    ```bash
+    helm search repo signoz/signoz --versions
+    ```
+  </Step>
+  <Step title="Upgrade the release">
+    ```bash
+    helm upgrade my-release signoz/signoz \
+      --namespace platform \
+      --values values.yaml
+    ```
+
+    Helm performs a rolling update. ClickHouse schema migrations run automatically as part of the upgrade.
+  </Step>
+  <Step title="Verify the upgrade">
+    ```bash
+    kubectl get pods --namespace platform
+    helm status my-release --namespace platform
+    ```
+  </Step>
+</Steps>
+
+## Uninstalling
+
+Remove the Helm release:
+
+```bash
+helm uninstall my-release --namespace platform
+```
+
+<Warning>
+  Helm does not delete PersistentVolumeClaims by default. To also remove all data volumes:
+
+  ```bash
+  kubectl delete pvc --all --namespace platform
+  ```
+
+  This permanently deletes all telemetry data stored in ClickHouse.
+</Warning>
+
+## Troubleshooting
+
+### Pods stuck in Pending
+
+Pods pending usually indicate insufficient cluster resources or no available PersistentVolumes:
+
+```bash
+kubectl describe pod <pod-name> --namespace platform
+```
+
+Look for `Insufficient memory`, `Insufficient cpu`, or `no persistent volumes available` in the events section.
+
+### ClickHouse not starting
+
+Check ClickHouse pod logs:
+
+```bash
+kubectl logs -l app.kubernetes.io/component=clickhouse --namespace platform
+```
+
+Common causes include low disk space on the underlying node or misconfigured StorageClass.
+
+### OTel Collector not receiving data
+
+Verify the collector pod is running:
+
+```bash
+kubectl get pods -l app.kubernetes.io/component=otel-collector --namespace platform
+```
+
+Check that your application is sending to the correct in-cluster DNS address and port. Verify by exec-ing into a pod in the same namespace and curling the collector:
+
+```bash
+kubectl exec -it <your-app-pod> -- curl http://my-release-otel-collector.platform.svc.cluster.local:4318/
+```
+
+<Note>
+  For additional help, join the [SigNoz Slack community](https://signoz.io/slack) or open an issue on [GitHub](https://github.com/SigNoz/signoz/issues).
+</Note>

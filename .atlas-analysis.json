@@ -1,0 +1,113 @@
+{
+  "projectType": "saas",
+  "projectName": "SigNoz",
+  "projectDescription": "SigNoz is an open-source, OpenTelemetry-native observability platform that unifies logs, metrics, and traces in a single application — a self-hostable alternative to Datadog and New Relic.",
+  "theme": "aspen",
+  "primaryColor": "#f74023",
+  "lightColor": "#f8eeea",
+  "darkColor": "#0d0404",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "self-hosting/docker",
+              "self-hosting/kubernetes"
+            ]
+          },
+          {
+            "group": "Instrumentation",
+            "pages": [
+              "instrumentation/overview",
+              "instrumentation/nodejs",
+              "instrumentation/python",
+              "instrumentation/java",
+              "instrumentation/go"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/apm",
+              "features/logs",
+              "features/traces",
+              "features/metrics-dashboards",
+              "features/alerts",
+              "features/exceptions"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/llm-observability",
+              "advanced/infrastructure-monitoring",
+              "advanced/messaging-queues",
+              "advanced/log-pipelines"
+            ]
+          },
+          {
+            "group": "Administration",
+            "pages": [
+              "administration/authentication",
+              "administration/sso-saml",
+              "administration/team-management",
+              "administration/integrations"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/traces",
+              "api/logs",
+              "api/metrics",
+              "api/alerts",
+              "api/dashboards"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Application Performance Monitoring (APM) with p99 latency, error rate, and Apdex",
+    "Distributed tracing with flamegraphs and Gantt charts powered by OpenTelemetry",
+    "Centralized log management with ClickHouse-backed fast search and query builder",
+    "Custom metrics dashboards with multiple visualization panel types",
+    "Alerting on logs, metrics, and traces with anomaly detection",
+    "LLM observability for AI/ML application monitoring",
+    "Infrastructure monitoring for hosts, Kubernetes, and databases",
+    "Messaging queue monitoring (Kafka, Celery)",
+    "Log parsing pipelines with processors",
+    "SSO/SAML support and role-based access control (Enterprise)",
+    "Self-hostable via Docker Compose or Kubernetes Helm"
+  ],
+  "publicApiSurface": [
+    "GET /api/v1/services — List services",
+    "GET /api/v3/query_range — Query metrics/logs/traces with builder",
+    "POST /api/v1/rules — Create alert rule",
+    "GET /api/v1/dashboards — List dashboards",
+    "POST /api/v1/dashboards — Create dashboard",
+    "GET /api/v1/logs — Query logs",
+    "GET /api/v1/traces — Query traces",
+    "POST /api/v1/channels — Create notification channel",
+    "GET /api/v1/user — Get current user",
+    "POST /api/v1/invite — Invite team member"
+  ]
+}

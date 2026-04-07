@@ -1,0 +1,157 @@
+---
+title: "Log Management"
+description: "Centralized log ingestion, search, and analysis powered by ClickHouse — with live tail, query builder, and trace correlation."
+keywords: ["logs", "log management", "log explorer", "live tail", "query builder", "log search", "OpenTelemetry logs"]
+---
+
+SigNoz provides centralized log management built on ClickHouse — a columnar OLAP database optimized for high-volume, high-cardinality log data. You can search and filter logs in real time, build queries with the visual query builder, tail live logs, create charts, and jump directly from a log line to its associated trace.
+
+## Ingesting logs
+
+SigNoz receives logs through the **OpenTelemetry Collector**. The collector accepts logs from a variety of sources and forwards them to SigNoz over OTLP.
+
+<Tabs>
+  <Tab title="Application logs (OTLP)">
+    Configure your application's OpenTelemetry SDK to emit logs via the OTLP exporter:
+
+    ```yaml
+    exporters:
+      otlp:
+        endpoint: "<your-signoz-endpoint>:4317"
+
+    service:
+      pipelines:
+        logs:
+          exporters: [otlp]
+    ```
+  </Tab>
+  <Tab title="File/syslog (Filelog receiver)">
+    Use the Filelog receiver in the OpenTelemetry Collector to tail log files:
+
+    ```yaml
+    receivers:
+      filelog:
+        include: [/var/log/myapp/*.log]
+        start_at: beginning
+
+    service:
+      pipelines:
+        logs:
+          receivers: [filelog]
+          exporters: [otlp]
+    ```
+  </Tab>
+  <Tab title="Kubernetes (k8s logs)">
+    Deploy the SigNoz OTel Collector as a DaemonSet and use the `k8slogsreceiver` or the Filelog receiver with Kubernetes pod log paths to collect all container logs automatically.
+  </Tab>
+</Tabs>
+
+<Note>
+Any log pipeline that supports OTLP export is compatible with SigNoz, including Fluent Bit, Fluentd, Vector, and Logstash (with the OTLP output plugin).
+</Note>
+
+## Logs Explorer
+
+Navigate to **Logs** → **Logs Explorer** in the sidebar to open the Logs Explorer.
+
+### Search and filter
+
+The Logs Explorer shows a list of log lines in reverse chronological order. Use the top bar to:
+
+- **Search** — type any text to do a full-text search across the log body
+- **Quick filters** — click attribute values in the left sidebar to narrow by service, severity, host, or any custom attribute
+- **Time range** — pick a preset (last 15 minutes, 1 hour, etc.) or set a custom start and end time
+
+### View modes
+
+Use the toolbar at the top to switch between:
+
+| View | Description |
+|---|---|
+| **List** | One log line per row, expandable for full details |
+| **Table** | Columnar view with configurable columns |
+| **Timeseries** | Aggregate chart showing log volume over time |
+
+### Log detail
+
+Click any log row to open the detail panel. The detail panel shows:
+
+- Full log body
+- All attributes (resource attributes, log attributes, and instrumentation scope)
+- Timestamp and severity
+- A link to the associated trace (if `trace_id` is present)
+
+## Query builder
+
+The query builder lets you construct structured queries without writing raw query language.
+
+<Steps>
+  <Step title="Select a data source">
+    Choose **Logs** as the data source in the query builder panel above the log list.
+  </Step>
+  <Step title="Add filters">
+    Click **Add filter** and select an attribute, operator, and value. You can add multiple filters and combine them with AND/OR logic.
+
+    ```
+    service.name = "payment-service" AND severity = "ERROR"
+    ```
+  </Step>
+  <Step title="Choose an aggregate (optional)">
+    For timeseries or table views, select an aggregate function (Count, Sum, Avg, P99, etc.) and a group-by attribute.
+
+    ```
+    count() GROUP BY service.name
+    ```
+  </Step>
+  <Step title="Run the query">
+    Click **Run Query** or press Enter. Results appear in the selected view below.
+  </Step>
+</Steps>
+
+## Log attributes and fields
+
+SigNoz stores logs with three categories of fields:
+
+| Category | Examples | Description |
+|---|---|---|
+| **Top-level fields** | `timestamp`, `severity_text`, `body`, `trace_id`, `span_id` | Standard OpenTelemetry log fields, always indexed |
+| **Resource attributes** | `service.name`, `host.name`, `k8s.pod.name` | Attributes describing the resource that emitted the log |
+| **Log attributes** | Any custom key-value pairs set in your application | User-defined attributes attached to individual log records |
+
+All attributes are available as filter dimensions in the query builder. High-cardinality attributes (like user IDs) are stored but not pre-indexed; filtering on them may be slightly slower.
+
+## Live tail
+
+Click **Go Live** in the toolbar to enter live tail mode. In live tail mode, SigNoz streams new log lines as they arrive — useful for debugging issues in real time.
+
+<Tip>
+Apply filters before entering live tail mode to focus the stream on a specific service or severity level. Live tail respects all active query filters.
+</Tip>
+
+To exit live tail, click **Stop** in the toolbar or press **Escape**.
+
+## Creating charts from logs
+
+You can build charts on log data and add them to dashboards.
+
+<Steps>
+  <Step title="Switch to timeseries view">
+    In Logs Explorer, click **Timeseries** in the toolbar. This shows a bar or line chart of log volume over time.
+  </Step>
+  <Step title="Build your query">
+    Use the query builder to aggregate by a dimension — for example, count errors grouped by `service.name`.
+  </Step>
+  <Step title="Export to a dashboard">
+    Click **Add to Dashboard** in the top-right corner of the explorer. Select an existing dashboard or create a new one.
+  </Step>
+</Steps>
+
+## Log-to-trace correlation
+
+When a log record includes `trace_id` and `span_id` fields (standard OpenTelemetry fields set automatically by most SDKs), SigNoz links the log to the corresponding trace.
+
+In the log detail panel, click **View Trace** to jump directly to the trace flamegraph for the request that produced the log. This lets you see the full context of what your services were doing when the log was emitted.
+
+<Note>
+Log-to-trace correlation requires that your application propagates trace context when writing logs. Most OpenTelemetry SDK language packages do this automatically when you use the OTel logging API.
+</Note>

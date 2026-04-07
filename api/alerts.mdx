@@ -1,0 +1,383 @@
+---
+title: "Alerts API"
+description: "Create, read, update, and delete alert rules, and query alert firing history."
+---
+
+The Alerts API manages alert rules and their state history. Alert rules evaluate composite queries over a rolling time window and fire when a threshold is breached.
+
+<Note>
+**VIEWER** role is required to read alerts and history. **EDITOR** role is required to create, update, or delete rules.
+</Note>
+
+---
+
+## List alert rules
+
+`GET /api/v1/rules`
+
+Returns all alert rules for the organization.
+
+```bash
+curl https://<your-signoz-host>/api/v1/rules \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### Response
+
+<ResponseField name="data" type="array">
+  Array of alert rule objects.
+
+  <Expandable title="alert rule object">
+    <ResponseField name="id" type="string">Unique identifier for the rule.</ResponseField>
+    <ResponseField name="alertName" type="string">Human-readable name.</ResponseField>
+    <ResponseField name="alertType" type="string">Type of alert: `METRIC_BASED_ALERT`, `LOG_BASED_ALERT`, or `TRACES_BASED_ALERT`.</ResponseField>
+    <ResponseField name="condition" type="object">Threshold condition including the composite query, comparison operator, and threshold value.</ResponseField>
+    <ResponseField name="labels" type="object">Key-value labels attached to fired alerts.</ResponseField>
+    <ResponseField name="annotations" type="object">Key-value annotations for alert routing and runbook links.</ResponseField>
+    <ResponseField name="preferredChannels" type="array">Notification channel IDs.</ResponseField>
+    <ResponseField name="state" type="string">Current state: `inactive`, `pending`, `recovering`, `firing`, `nodata`, or `disabled`.</ResponseField>
+    <ResponseField name="disabled" type="boolean">Whether the rule is paused.</ResponseField>
+    <ResponseField name="frequency" type="string">Evaluation frequency as a Go duration string (e.g., `"1m"`).</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## Get an alert rule
+
+`GET /api/v1/rules/{id}`
+
+<ParamField path="id" type="string" required>
+  Alert rule ID.
+</ParamField>
+
+```bash
+curl https://<your-signoz-host>/api/v1/rules/42 \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+---
+
+## Create an alert rule
+
+`POST /api/v1/rules`
+
+Creates a new alert rule. The rule body contains the condition, which wraps a composite query.
+
+### Request body
+
+<ParamField body="alert" type="string" required>
+  The alert rule name.
+</ParamField>
+
+<ParamField body="alertType" type="string" required>
+  One of `METRIC_BASED_ALERT`, `LOG_BASED_ALERT`, or `TRACES_BASED_ALERT`.
+</ParamField>
+
+<ParamField body="condition" type="object" required>
+  Alert condition.
+
+  <Expandable title="properties">
+    <ParamField body="compositeQuery" type="object" required>
+      The query to evaluate. Uses the same schema as `/api/v5/query_range`. See [Traces API](/api/traces), [Logs API](/api/logs), and [Metrics API](/api/metrics) for query format details.
+    </ParamField>
+
+    <ParamField body="op" type="string" required>
+      Comparison operator: `>`, `>=`, `<`, `<=`, `==`, or `!=`.
+    </ParamField>
+
+    <ParamField body="target" type="number" required>
+      Threshold value.
+    </ParamField>
+
+    <ParamField body="targetUnit" type="string">
+      Unit of the threshold value.
+    </ParamField>
+
+    <ParamField body="matchType" type="string">
+      How to match results against the threshold. `1` means any series crossing the threshold fires the alert.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="labels" type="object">
+  Key-value labels attached to the alert when it fires.
+</ParamField>
+
+<ParamField body="annotations" type="object">
+  Key-value annotations. Common keys include `description`, `summary`, and `runbook_url`.
+</ParamField>
+
+<ParamField body="preferredChannels" type="array">
+  Array of notification channel IDs to notify when the alert fires.
+</ParamField>
+
+<ParamField body="frequency" type="string">
+  Evaluation frequency as a Go duration string. Default is `"1m"`.
+</ParamField>
+
+<ParamField body="disabled" type="boolean">
+  If `true`, the rule is created in a paused state.
+</ParamField>
+
+### Example — metric alert on p99 latency
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/rules \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "alert": "High p99 latency",
+    "alertType": "METRIC_BASED_ALERT",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "builderQueries": {
+          "A": {
+            "queryName": "A",
+            "dataSource": "metrics",
+            "aggregateOperator": "p99",
+            "aggregateAttribute": {
+              "key": "http.server.duration",
+              "dataType": "float64",
+              "type": "Gauge",
+              "isColumn": true
+            },
+            "groupBy": [{"key": "service.name", "dataType": "string", "type": "tag"}],
+            "stepInterval": 60
+          }
+        }
+      },
+      "op": ">",
+      "target": 1000
+    },
+    "labels": {
+      "severity": "warning",
+      "team": "platform"
+    },
+    "annotations": {
+      "summary": "p99 latency for {{ $labels.service_name }} is above 1000ms",
+      "description": "The 99th percentile latency has exceeded the threshold."
+    },
+    "frequency": "1m"
+  }'
+```
+
+### Example — log-based alert
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v1/rules \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "alert": "High error log rate",
+    "alertType": "LOG_BASED_ALERT",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "builderQueries": {
+          "A": {
+            "queryName": "A",
+            "dataSource": "logs",
+            "aggregateOperator": "count",
+            "filters": {
+              "items": [
+                {
+                  "key": {"key": "severity_text", "dataType": "string", "type": "tag"},
+                  "op": "=",
+                  "value": "ERROR"
+                }
+              ]
+            },
+            "stepInterval": 60
+          }
+        }
+      },
+      "op": ">",
+      "target": 100
+    },
+    "labels": {"severity": "critical"},
+    "frequency": "1m"
+  }'
+```
+
+---
+
+## Update an alert rule
+
+`PUT /api/v1/rules/{id}`
+
+Replaces an existing alert rule. The request body follows the same schema as the create endpoint.
+
+<ParamField path="id" type="string" required>
+  Alert rule ID.
+</ParamField>
+
+```bash
+curl -X PUT https://<your-signoz-host>/api/v1/rules/42 \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{ ... }'
+```
+
+## Patch an alert rule
+
+`PATCH /api/v1/rules/{id}`
+
+Partially updates an alert rule. Useful for toggling `disabled` without sending the full rule body.
+
+```bash
+curl -X PATCH https://<your-signoz-host>/api/v1/rules/42 \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"disabled": true}'
+```
+
+## Delete an alert rule
+
+`DELETE /api/v1/rules/{id}`
+
+<Warning>
+Deleting an alert rule also removes its history. This action cannot be undone.
+</Warning>
+
+```bash
+curl -X DELETE https://<your-signoz-host>/api/v1/rules/42 \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+---
+
+## View firing alerts
+
+`GET /api/v1/alerts`
+
+Returns the currently firing alert instances managed by the Alertmanager.
+
+```bash
+curl https://<your-signoz-host>/api/v1/alerts \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+---
+
+## Alert history
+
+The history endpoints return state transitions and statistics for a specific rule over a given time range.
+
+### Get rule history stats
+
+`POST /api/v1/rules/{id}/history/stats`
+
+Returns trigger count, resolution time, and time-series data comparing the current period to the previous period.
+
+<ParamField body="start" type="integer" required>
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="end" type="integer" required>
+  End of the time range in Unix milliseconds.
+</ParamField>
+
+```bash
+curl -X POST "https://<your-signoz-host>/api/v1/rules/42/history/stats" \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"start": 1640995200000, "end": 1640998800000}'
+```
+
+### Response
+
+<ResponseField name="data" type="object">
+  <Expandable title="properties">
+    <ResponseField name="totalCurrentTriggers" type="integer">Number of times the rule fired in the current period.</ResponseField>
+    <ResponseField name="totalPastTriggers" type="integer">Number of times the rule fired in the comparison period.</ResponseField>
+    <ResponseField name="currentAvgResolutionTime" type="number">Average time (in seconds) to resolve a firing alert in the current period.</ResponseField>
+    <ResponseField name="pastAvgResolutionTime" type="number">Average resolution time in the comparison period.</ResponseField>
+    <ResponseField name="currentTriggersSeries" type="object">Time-series data for trigger counts in the current period.</ResponseField>
+    <ResponseField name="pastTriggersSeries" type="object">Time-series data for trigger counts in the comparison period.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Get rule state timeline
+
+`POST /api/v1/rules/{id}/history/timeline`
+
+Returns a paginated list of state transition events (firing, resolved, pending) for the rule.
+
+<ParamField body="start" type="integer" required>
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="end" type="integer" required>
+  End of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="state" type="string">
+  Filter by state: `inactive`, `pending`, `recovering`, `firing`, `nodata`, or `disabled`.
+</ParamField>
+
+<ParamField body="filterExpression" type="string">
+  Filter expression applied to alert labels.
+</ParamField>
+
+<ParamField body="limit" type="integer">
+  Maximum number of entries to return.
+</ParamField>
+
+<ParamField body="order" type="string">
+  Sort direction: `asc` or `desc`.
+</ParamField>
+
+<ParamField body="cursor" type="string">
+  Pagination cursor from the previous response.
+</ParamField>
+
+```bash
+curl -X POST "https://<your-signoz-host>/api/v1/rules/42/history/timeline" \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"start": 1640995200000, "end": 1640998800000, "state": "firing", "limit": 20}'
+```
+
+### Get overall status windows
+
+`POST /api/v1/rules/{id}/history/overall_status`
+
+Returns time windows during which the rule was firing or inactive.
+
+```bash
+curl -X POST "https://<your-signoz-host>/api/v1/rules/42/history/overall_status" \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"start": 1640995200000, "end": 1640998800000}'
+```
+
+### Get top contributors
+
+`POST /api/v1/rules/{id}/history/top_contributors`
+
+Returns the label combinations (e.g., specific services or hosts) that contributed most to the rule firing.
+
+```bash
+curl -X POST "https://<your-signoz-host>/api/v1/rules/42/history/top_contributors" \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"start": 1640995200000, "end": 1640998800000}'
+```
+
+### Response
+
+<ResponseField name="data" type="array">
+  Array of contributor objects.
+
+  <Expandable title="contributor object">
+    <ResponseField name="fingerprint" type="integer">Unique fingerprint identifying the label set.</ResponseField>
+    <ResponseField name="labels" type="array">Array of `{key, value}` label pairs.</ResponseField>
+    <ResponseField name="count" type="integer">Number of times this label set caused the rule to fire.</ResponseField>
+    <ResponseField name="relatedLogsLink" type="string">Link to correlated log query for this label set.</ResponseField>
+    <ResponseField name="relatedTracesLink" type="string">Link to correlated trace query for this label set.</ResponseField>
+  </Expandable>
+</ResponseField>

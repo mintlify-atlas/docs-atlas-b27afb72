@@ -1,0 +1,150 @@
+---
+title: "API Overview"
+description: "Introduction to the SigNoz REST API — base URL, authentication, response formats, and error handling."
+---
+
+The SigNoz API gives you programmatic access to your observability data: traces, logs, metrics, alert rules, and dashboards. All endpoints accept and return JSON unless otherwise noted.
+
+## Base URL
+
+All API endpoints are served relative to your SigNoz deployment URL:
+
+```
+https://<your-signoz-host>
+```
+
+For a local Docker Compose deployment, the default base URL is:
+
+```
+http://localhost:8080
+```
+
+The API is versioned via the URL path. Current stable versions are `v1`, `v2`, and `v5`.
+
+## Authentication
+
+The API supports two authentication mechanisms.
+
+### API key (recommended for automation)
+
+Pass your API key in the `SigNoz-Api-Key` header:
+
+```bash
+curl https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '...'
+```
+
+API keys are managed through service accounts. See [Authentication](/api/authentication) for instructions on creating service accounts and generating keys.
+
+### Session token (browser / interactive use)
+
+Session tokens are issued by the login endpoint and passed as a `Bearer` token in the `Authorization` header:
+
+```bash
+curl https://<your-signoz-host>/api/v5/query_range \
+  -H "Authorization: Bearer <access-token>" \
+  -H "Content-Type: application/json" \
+  -d '...'
+```
+
+## Response format
+
+Every response is a JSON object with a `status` field and a `data` field.
+
+```json
+{
+  "status": "success",
+  "data": { ... }
+}
+```
+
+Error responses include an `error` field instead of `data`:
+
+```json
+{
+  "status": "error",
+  "error": {
+    "code": "not_found",
+    "message": "dashboard not found"
+  }
+}
+```
+
+### HTTP status codes
+
+| Code | Meaning |
+|------|---------|
+| `200` | Success |
+| `201` | Resource created |
+| `204` | Success, no content returned |
+| `400` | Bad request — invalid parameters or body |
+| `401` | Unauthorized — missing or invalid credentials |
+| `403` | Forbidden — authenticated but insufficient permissions |
+| `404` | Resource not found |
+| `409` | Conflict — resource already exists |
+| `500` | Internal server error |
+
+## Role-based access
+
+Endpoints are gated by three roles:
+
+| Role | Description |
+|------|-------------|
+| `VIEWER` | Read-only access to telemetry data |
+| `EDITOR` | Read and write access to data and configuration |
+| `ADMIN` | Full access including user and org management |
+
+The minimum required role is documented on each endpoint.
+
+## Rate limiting
+
+SigNoz does not enforce a global API rate limit by default. Ingestion keys support configurable per-second and per-day limits — see the [Gateway documentation](/api/authentication) for details.
+
+## Health endpoints
+
+Use these endpoints to check service availability before making data queries:
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /api/v2/healthz` | Overall health check |
+| `GET /api/v2/livez` | Liveness probe |
+| `GET /api/v2/readyz` | Readiness probe |
+
+```bash
+curl https://<your-signoz-host>/api/v2/healthz
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "healthy": true,
+    "services": {}
+  }
+}
+```
+
+## Endpoint groups
+
+<CardGroup cols={3}>
+  <Card title="Authentication" icon="key" href="/api/authentication">
+    Log in, obtain tokens, manage API keys and service accounts.
+  </Card>
+  <Card title="Traces" icon="route" href="/api/traces">
+    Query spans, filter by service, duration, and attributes.
+  </Card>
+  <Card title="Logs" icon="scroll" href="/api/logs">
+    Search and aggregate log records with filters and grouping.
+  </Card>
+  <Card title="Metrics" icon="chart-line" href="/api/metrics">
+    List, inspect, and query time-series metric data.
+  </Card>
+  <Card title="Alerts" icon="bell" href="/api/alerts">
+    Create and manage alert rules, view firing history.
+  </Card>
+  <Card title="Dashboards" icon="table-columns" href="/api/dashboards">
+    CRUD operations for dashboards and public sharing.
+  </Card>
+</CardGroup>

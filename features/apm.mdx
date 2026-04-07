@@ -1,0 +1,146 @@
+---
+title: "Application Performance Monitoring"
+description: "Monitor service latency, error rates, and throughput with out-of-box APM charts powered by OpenTelemetry."
+keywords: ["apm", "application performance monitoring", "latency", "p99", "error rate", "apdex", "service map"]
+---
+
+Application Performance Monitoring (APM) in SigNoz gives you instant visibility into the health of every service in your stack. Once you instrument your application with OpenTelemetry, SigNoz automatically populates latency histograms, error rates, throughput, database call stats, and external API call metrics — no manual query setup required.
+
+## Navigating to APM
+
+Go to **Services** in the left sidebar. The services list shows every application that has sent traces to SigNoz within the selected time range.
+
+<Tip>
+Use the time range picker in the top-right corner to change the window. APM metrics update automatically when you adjust the range.
+</Tip>
+
+## Services list
+
+The services list is the entry point for APM. Each row represents one instrumented service and shows four key metrics at a glance:
+
+| Column | Description |
+|---|---|
+| **Application** | Service name, as reported by `service.name` in your OpenTelemetry resource attributes |
+| **P99 latency** | 99th-percentile response time for all requests to this service |
+| **Error rate** | Percentage of requests that returned an error status |
+| **Operations per second** | Request throughput (call rate) |
+
+Click any service name to open the service detail view.
+
+## Service detail view
+
+The service detail view shows time-series charts for the selected service. You can switch between three latency percentiles and overlay error rate and throughput on the same timeline.
+
+<CardGroup cols={2}>
+  <Card title="Latency" icon="clock">
+    P99, P95, and P50 latency charts. Use the percentile selector to switch between them or compare all three.
+  </Card>
+  <Card title="Error rate" icon="circle-exclamation">
+    Percentage of requests that returned an error over time. Spikes often correlate with deployments or dependency failures.
+  </Card>
+  <Card title="Operations per second" icon="gauge-high">
+    Request throughput. A sudden drop can indicate an upstream issue or a failed deployment.
+  </Card>
+  <Card title="Apdex" icon="star">
+    Application Performance Index — a standardized score from 0 to 1 that combines latency and error data into a single satisfaction metric.
+  </Card>
+</CardGroup>
+
+### Apdex
+
+Apdex is calculated from two thresholds you can configure per service:
+
+- **Satisfied**: response time ≤ T (target threshold)
+- **Tolerating**: response time between T and 4×T
+- **Frustrated**: response time > 4×T or an error occurred
+
+The Apdex score is `(Satisfied + 0.5 × Tolerating) / Total requests`. A score of 1.0 means all users were satisfied.
+
+## Service map
+
+The **Service Map** tab (accessible from the top of the Services page) renders a graph of all services and their dependencies. Each node is a service; each edge represents calls between services. Edge thickness indicates call volume.
+
+Use the service map to:
+- Identify which services are downstream dependencies of a failing service
+- Spot services with abnormally high latency that may be causing cascading delays
+- Understand the topology of an unfamiliar microservice system
+
+<Note>
+The service map is built from trace data. Services that only emit metrics or logs (without traces) will not appear in the map.
+</Note>
+
+## Database call monitoring
+
+Click the **DB Calls** tab in the service detail view to see metrics for outbound database queries made by that service.
+
+Metrics available per database:
+
+- **P99 / P95 / P50 latency** of individual queries
+- **Call rate** (queries per second)
+- **Error count**
+
+You can group by database name or operation type (e.g., `SELECT`, `INSERT`) to identify slow or high-volume queries.
+
+## External API call monitoring
+
+The **External Calls** tab shows metrics for outbound HTTP calls made by the service to external APIs or other services not instrumented with OpenTelemetry.
+
+Metrics shown:
+
+- **Call rate** — requests per second to each external endpoint
+- **Error rate** — percentage of calls that resulted in an error
+- **Latency (P99)** — tail latency for calls to each endpoint
+
+## Metrics available per service
+
+<AccordionGroup>
+  <Accordion title="Latency">
+    - P50 (median) latency
+    - P90 latency
+    - P95 latency
+    - P99 latency
+
+    All computed from span duration data in your traces.
+  </Accordion>
+  <Accordion title="Throughput">
+    - Operations per second (call rate)
+    - Total request count over the selected window
+  </Accordion>
+  <Accordion title="Errors">
+    - Error rate (percentage)
+    - Absolute error count
+    - Error breakdown by operation name
+  </Accordion>
+  <Accordion title="Apdex">
+    - Apdex score (0–1)
+    - Configurable T threshold per service
+  </Accordion>
+  <Accordion title="Database calls">
+    - Query latency (P99, P95, P50)
+    - Query rate
+    - Error count
+    - Breakdown by database and operation type
+  </Accordion>
+  <Accordion title="External calls">
+    - Call rate per external endpoint
+    - Error rate per external endpoint
+    - Latency (P99) per external endpoint
+  </Accordion>
+</AccordionGroup>
+
+## Getting started
+
+<Steps>
+  <Step title="Instrument your application">
+    Add the OpenTelemetry SDK for your language and configure it to export to SigNoz. See the [instrumentation guides](/instrumentation/overview) for step-by-step instructions.
+  </Step>
+  <Step title="Verify data is arriving">
+    Open **Services** in SigNoz. Your service should appear within a few seconds of sending the first trace.
+  </Step>
+  <Step title="Set a latency baseline">
+    Use the P99 latency chart over a longer time range (e.g., 7 days) to establish a normal baseline before setting alert thresholds.
+  </Step>
+  <Step title="Create an alert">
+    Click **Create Alert** from the service detail view to set up a latency or error-rate alert. See [Alerts](/features/alerts) for details.
+  </Step>
+</Steps>

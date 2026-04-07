@@ -1,0 +1,131 @@
+---
+title: "Distributed Tracing"
+description: "Track requests across microservices with flamegraphs, Gantt charts, and span-level details — powered by OpenTelemetry."
+keywords: ["distributed tracing", "traces", "flamegraph", "gantt chart", "spans", "trace explorer", "trace correlation"]
+---
+
+Distributed tracing in SigNoz lets you follow a single request as it travels across multiple services, databases, and external APIs. Each trace is made up of spans — individual units of work — that together form a complete picture of a request's lifecycle. SigNoz renders this as an interactive flamegraph or Gantt chart so you can quickly pinpoint where time is being spent and where errors occur.
+
+## What distributed tracing shows
+
+A trace captures:
+
+- **Which services** handled the request and in what order
+- **How long** each service took (and which spans were on the critical path)
+- **Whether errors occurred** and in which span
+- **Metadata** attached at each step — database queries, HTTP status codes, user IDs, and any custom attributes your code sets
+
+## Traces Explorer
+
+Navigate to **Traces** → **Traces Explorer** in the sidebar.
+
+### Filtering traces
+
+The left panel provides **Quick Filters** for narrowing the trace list:
+
+| Filter | Description |
+|---|---|
+| **Service** | Filter by `service.name` — shows only traces that include a span from that service |
+| **Operation** | Filter by span name (e.g., `HTTP POST /orders`) |
+| **Tags / attributes** | Filter by any span attribute, such as `http.status_code`, `db.system`, or custom tags |
+| **Duration** | Set a minimum and/or maximum trace duration |
+| **Status** | Filter for traces with errors (`status_code = ERROR`) |
+
+Click **Add Filter** in the filter sidebar to combine filters with AND logic. All active filters are shown in the filter bar above the results.
+
+### Views
+
+The Traces Explorer has four views, switchable from the toolbar:
+
+<CardGroup cols={2}>
+  <Card title="List view" icon="list">
+    Each row is a trace. Shows trace ID, root span name, service, duration, and status. Click a row to open the trace detail.
+  </Card>
+  <Card title="Trace view" icon="diagram-project">
+    Groups traces by root span and shows aggregate metrics (p99, error rate) for each group. Useful for identifying slow operation patterns.
+  </Card>
+  <Card title="Timeseries view" icon="chart-line">
+    Plots trace volume or latency over time. Use the query builder to aggregate by service, operation, or any attribute.
+  </Card>
+  <Card title="Table view" icon="table">
+    Tabular display of spans. Useful for scanning a large number of traces with custom column selection.
+  </Card>
+</CardGroup>
+
+## Trace detail view
+
+Click any trace in the list to open the trace detail view.
+
+### Flamegraph
+
+The flamegraph displays all spans in the trace as nested horizontal bars. The x-axis is wall-clock time; bar width represents span duration. Child spans are nested beneath their parent spans.
+
+- **Hover** over a span to see its name, service, and duration in a tooltip
+- **Click** a span to select it and open the span details panel on the right
+- **Zoom** by scrolling or dragging over the timeline
+
+Wide bars on the flamegraph indicate spans that consumed the most time. Gaps between spans can reveal scheduling delays or async waits.
+
+### Gantt chart
+
+The Gantt chart is an alternative view of the same trace. It lists every span as a row, sorted by start time, with a horizontal bar showing its duration relative to the trace timeline.
+
+Toggle between flamegraph and Gantt chart using the view selector above the trace visualization.
+
+## Span details
+
+Clicking a span opens its details panel, which shows:
+
+<AccordionGroup>
+  <Accordion title="Attributes">
+    All key-value attributes attached to the span. Common attributes include:
+    - `http.method`, `http.url`, `http.status_code` for HTTP spans
+    - `db.system`, `db.statement` for database spans
+    - `rpc.service`, `rpc.method` for RPC spans
+    - Any custom attributes set via `span.setAttribute()` in your code
+  </Accordion>
+  <Accordion title="Events">
+    Span events are timestamped annotations within a span. Each event has a name and optional attributes. Exceptions are recorded as events with the attribute `exception.type`, `exception.message`, and `exception.stacktrace`.
+  </Accordion>
+  <Accordion title="Links">
+    Span links connect a span to other spans or traces — commonly used for async workflows where a span is causally related to another trace started later.
+  </Accordion>
+  <Accordion title="Resource attributes">
+    Attributes describing the resource (process/service) that produced the span, such as `service.name`, `service.version`, `host.name`, and `k8s.pod.name`.
+  </Accordion>
+</AccordionGroup>
+
+## Trace-to-log correlation
+
+If your application emits logs with `trace_id` and `span_id` fields, SigNoz links the trace to its logs. In the span details panel, click **View Logs** to open the Logs Explorer filtered to log lines that share the same trace ID.
+
+This makes it straightforward to see exactly what your service logged during the span's execution without manual cross-referencing.
+
+<Note>
+Trace-to-log correlation requires your logging setup to inject `trace_id` and `span_id` into log records. Most OpenTelemetry SDK packages include a log bridge that does this automatically.
+</Note>
+
+## Trace Funnels
+
+**Trace Funnels** let you perform conversion analysis across traces — useful for understanding how many requests successfully complete a multi-step workflow.
+
+<Steps>
+  <Step title="Open Trace Funnels">
+    Navigate to **Traces** → **Trace Funnels** in the sidebar.
+  </Step>
+  <Step title="Define funnel steps">
+    Add each step as a filter on a span attribute or operation. For example:
+    - Step 1: `operation = "POST /cart/add"`
+    - Step 2: `operation = "POST /checkout"`
+    - Step 3: `operation = "POST /payment/charge"`
+  </Step>
+  <Step title="Analyze drop-off">
+    The funnel chart shows the count and conversion rate at each step. Click any step to drill into the traces that dropped off between that step and the next.
+  </Step>
+</Steps>
+
+Trace Funnels are useful for measuring the success rate of multi-service workflows, identifying where requests fail in a checkout or onboarding flow, and comparing conversion rates across time windows or user segments.
+
+## Exporting traces to a dashboard
+
+In the Traces Explorer timeseries or table view, click **Add to Dashboard** to export the current query as a panel on a new or existing dashboard. See [Metrics & Dashboards](/features/metrics-dashboards) for more on working with dashboards.

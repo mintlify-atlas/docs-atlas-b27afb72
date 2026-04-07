@@ -1,0 +1,228 @@
+---
+title: "Integrations"
+description: "Connect SigNoz to cloud providers and notification channels to streamline monitoring and alerting."
+---
+
+SigNoz provides two types of integrations:
+
+<CardGroup cols={2}>
+  <Card title="Cloud integrations" icon="cloud">
+    Connect AWS, GCP, and Azure to collect metrics, logs, and traces from your cloud infrastructure with minimal configuration.
+  </Card>
+  <Card title="Alert channels" icon="bell">
+    Route alert notifications to Slack, PagerDuty, OpsGenie, email, or a custom webhook endpoint.
+  </Card>
+</CardGroup>
+
+## Integrations Marketplace
+
+The **Integrations** page (accessible from the left sidebar) lists all available integrations. Each integration shows:
+
+- Its installation status (installed or not installed).
+- A **Configure** button that opens the configuration flow.
+
+Click any integration to open its detail page, which has three tabs:
+
+| Tab | Description |
+|---|---|
+| **Overview** | What the integration does and what data it collects. |
+| **Configuration** | Step-by-step setup instructions specific to the integration. |
+| **Data collected** | The metrics, logs, and traces the integration sends to SigNoz. |
+
+Once an integration is installed, a connection status indicator shows whether data is flowing correctly. Use the **Uninstall** bar at the bottom of the detail page to remove an integration.
+
+## Cloud integrations
+
+### AWS
+
+The AWS integration provides one-click setup for monitoring your Amazon Web Services infrastructure.
+
+<Steps>
+  <Step title="Open the AWS integration">
+    Go to **Integrations** in the sidebar and click **Amazon Web Services**.
+  </Step>
+  <Step title="Follow the configuration tab">
+    Click **Configure** and follow the instructions on the **Configuration** tab. The setup typically involves deploying a CloudFormation stack or configuring an IAM role that grants SigNoz read access to your AWS account.
+  </Step>
+  <Step title="Verify the connection">
+    After completing the steps, return to the integration detail page. The connection status indicator shows whether metrics and logs are being received.
+  </Step>
+</Steps>
+
+<Note>
+  Cloud integrations for GCP and Azure follow a similar pattern. Open each integration from the marketplace and follow the steps on its **Configuration** tab.
+</Note>
+
+## Alert channel integrations
+
+Alert channels determine where SigNoz sends notifications when an alert fires. Channels are configured under **Settings → Alert Channels**.
+
+To add a new channel, go to **Settings → Alert Channels** and click **New Alert Channel**. Select the channel type and fill in the required fields.
+
+### Slack
+
+<Steps>
+  <Step title="Create an incoming webhook in Slack">
+    In your Slack workspace, go to **Apps → Incoming Webhooks → Add to Slack**. Select the channel where alerts should appear and copy the **Webhook URL**.
+  </Step>
+  <Step title="Add the Slack channel in SigNoz">
+    Go to **Settings → Alert Channels → New Alert Channel** and select **Slack**.
+  </Step>
+  <Step title="Fill in the channel details">
+    | Field | Description |
+    |---|---|
+    | **Name** | A label for this channel in SigNoz (for example, `#prod-alerts`) |
+    | **Webhook URL** | The incoming webhook URL from Slack |
+    | **Channel** | The Slack channel name, prefixed with `#` (for example, `#prod-alerts`) |
+    | **Title** | (Optional) Template for the notification title |
+    | **Message** | (Optional) Template for the notification body |
+  </Step>
+  <Step title="Save and test">
+    Click **Test** to send a test notification to your Slack channel, then click **Save**.
+  </Step>
+</Steps>
+
+### PagerDuty
+
+<Steps>
+  <Step title="Get a routing key from PagerDuty">
+    In PagerDuty, open (or create) a service and navigate to **Integrations → Add integration**. Select **Events API v2** and copy the **Integration Key** (also called the routing key).
+  </Step>
+  <Step title="Add the PagerDuty channel in SigNoz">
+    Go to **Settings → Alert Channels → New Alert Channel** and select **PagerDuty**.
+  </Step>
+  <Step title="Fill in the channel details">
+    | Field | Description |
+    |---|---|
+    | **Name** | A label for this channel in SigNoz |
+    | **Routing key** | The PagerDuty integration key |
+    | **Description** | (Optional) Default incident description template |
+    | **Severity** | (Optional) Incident severity — `critical`, `error`, `warning`, or `info` |
+    | **Client** | (Optional) Source label shown in PagerDuty |
+    | **Client URL** | (Optional) Link back to the firing alert |
+    | **Component** | (Optional) The affected system component |
+    | **Group** | (Optional) Grouping cluster for the incident |
+    | **Class** | (Optional) The event class or type |
+  </Step>
+  <Step title="Save the channel">
+    Click **Save**. SigNoz will route matching alerts to PagerDuty as incidents.
+  </Step>
+</Steps>
+
+### OpsGenie
+
+<Steps>
+  <Step title="Get an API key from OpsGenie">
+    In OpsGenie, go to **Settings → API key management** and create a new API key with the **Create and update alerts** permission. Copy the key.
+  </Step>
+  <Step title="Add the OpsGenie channel in SigNoz">
+    Go to **Settings → Alert Channels → New Alert Channel** and select **OpsGenie**.
+  </Step>
+  <Step title="Fill in the channel details">
+    | Field | Description |
+    |---|---|
+    | **Name** | A label for this channel in SigNoz |
+    | **API key** | The OpsGenie API key |
+    | **Message** | (Optional) Short summary shown in OpsGenie |
+    | **Description** | (Optional) Detailed incident description |
+    | **Source** | (Optional) Backlink to the notification sender |
+    | **Priority** | (Optional) Alert priority — `P1` through `P5` |
+  </Step>
+  <Step title="Save the channel">
+    Click **Save**.
+  </Step>
+</Steps>
+
+### Webhook
+
+Use a generic webhook to integrate SigNoz alerts with any external system that accepts HTTP POST requests.
+
+<Steps>
+  <Step title="Add the webhook channel in SigNoz">
+    Go to **Settings → Alert Channels → New Alert Channel** and select **Webhook**.
+  </Step>
+  <Step title="Fill in the channel details">
+    | Field | Description |
+    |---|---|
+    | **Name** | A label for this channel in SigNoz |
+    | **Webhook URL** | The endpoint that will receive the alert payload |
+    | **Username** | (Optional) HTTP basic auth username |
+    | **Password** | (Optional) HTTP basic auth password |
+  </Step>
+  <Step title="Save the channel">
+    Click **Save**. SigNoz sends a JSON payload to the webhook URL whenever a matching alert fires.
+  </Step>
+</Steps>
+
+<Tip>
+  Use webhooks to push SigNoz alerts into systems like Jira, ServiceNow, or a custom incident management tool.
+</Tip>
+
+### Microsoft Teams
+
+<Steps>
+  <Step title="Create an incoming webhook in Teams">
+    In your Teams channel, click **...** → **Connectors** → **Incoming Webhook** → **Configure**. Give it a name and copy the webhook URL.
+  </Step>
+  <Step title="Add the MS Teams channel in SigNoz">
+    Go to **Settings → Alert Channels → New Alert Channel** and select **MS Teams**.
+  </Step>
+  <Step title="Fill in the channel details">
+    | Field | Description |
+    |---|---|
+    | **Name** | A label for this channel in SigNoz |
+    | **Webhook URL** | The Teams incoming webhook URL |
+    | **Title** | (Optional) Card title template |
+    | **Text** | (Optional) Card body template |
+  </Step>
+  <Step title="Save the channel">
+    Click **Save**.
+  </Step>
+</Steps>
+
+### Email
+
+<Steps>
+  <Step title="Add the email channel in SigNoz">
+    Go to **Settings → Alert Channels → New Alert Channel** and select **Email**.
+  </Step>
+  <Step title="Fill in the channel details">
+    | Field | Description |
+    |---|---|
+    | **Name** | A label for this channel in SigNoz |
+    | **To** | Comma-separated list of recipient email addresses |
+    | **HTML body** | HTML template for the notification body |
+    | **Headers** | (Optional) Additional email headers as key-value pairs |
+  </Step>
+  <Step title="Save the channel">
+    Click **Save**.
+  </Step>
+</Steps>
+
+<Note>
+  Email delivery requires your SigNoz deployment to be configured with an outbound SMTP server. Contact your administrator if email notifications are not arriving.
+</Note>
+
+## Attaching channels to alerts
+
+After creating a channel, attach it to one or more alert rules so notifications are sent when the alert fires.
+
+<Steps>
+  <Step title="Open the alert rule">
+    Go to **Alerts** in the sidebar and open an existing alert rule, or create a new one.
+  </Step>
+  <Step title="Select notification channels">
+    In the alert configuration, find the **Notification channels** section and select the channels you created.
+  </Step>
+  <Step title="Save the alert">
+    Click **Save**. The alert will now send notifications to the selected channels whenever it fires.
+  </Step>
+</Steps>
+
+## Managing existing channels
+
+To view, edit, or delete a configured channel, go to **Settings → Alert Channels**. Click a channel name to edit its configuration, or click **Delete** to remove it.
+
+<Warning>
+  Deleting a channel removes it from all alert rules that reference it. Make sure to update any alerts that relied on the deleted channel.
+</Warning>

@@ -1,0 +1,461 @@
+---
+title: "Metrics API"
+description: "List, inspect, and query metrics using the SigNoz query builder and PromQL."
+---
+
+Metrics data is accessed through two groups of endpoints: the **Metrics Explorer** endpoints for discovery and metadata, and the unified **query range** endpoint for time-series and scalar queries.
+
+<Note>
+Minimum required role: **VIEWER** for all read operations. **EDITOR** to update metadata.
+</Note>
+
+---
+
+## List metric names
+
+`GET /api/v2/metrics`
+
+Returns a paginated list of metric names visible within the specified time range.
+
+### Query parameters
+
+<ParamField query="start" type="integer">
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField query="end" type="integer">
+  End of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField query="limit" type="integer">
+  Maximum number of metrics to return.
+</ParamField>
+
+<ParamField query="searchText" type="string">
+  Filter metrics whose names contain this string.
+</ParamField>
+
+### Response
+
+<ResponseField name="data" type="object">
+  <Expandable title="properties">
+    <ResponseField name="metrics" type="array">
+      Array of metric objects.
+
+      <Expandable title="metric object">
+        <ResponseField name="metricName" type="string">Full metric name.</ResponseField>
+        <ResponseField name="description" type="string">Human-readable description.</ResponseField>
+        <ResponseField name="type" type="string">Metric type: `gauge`, `sum`, `histogram`, `summary`, or `exponentialhistogram`.</ResponseField>
+        <ResponseField name="unit" type="string">Unit of measurement.</ResponseField>
+        <ResponseField name="temporality" type="string">`delta`, `cumulative`, or `unspecified`.</ResponseField>
+        <ResponseField name="isMonotonic" type="boolean">Whether the sum metric is monotonically increasing.</ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash
+curl "https://<your-signoz-host>/api/v2/metrics?searchText=http.server&limit=20" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+---
+
+## Get metric metadata
+
+`GET /api/v2/metrics/{metric_name}/metadata`
+
+Returns description, type, unit, temporality, and monotonicity for a single metric.
+
+```bash
+curl "https://<your-signoz-host>/api/v2/metrics/http.server.duration/metadata" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "description": "Duration of HTTP server requests.",
+    "type": "histogram",
+    "unit": "ms",
+    "temporality": "cumulative",
+    "isMonotonic": false
+  }
+}
+```
+
+## Update metric metadata
+
+`POST /api/v2/metrics/{metric_name}/metadata`
+
+Requires EDITOR role. Updates metadata for a metric.
+
+<ParamField body="metricName" type="string" required>
+  Must match the path parameter.
+</ParamField>
+
+<ParamField body="description" type="string" required>
+  Updated description.
+</ParamField>
+
+<ParamField body="type" type="string" required>
+  Metric type.
+</ParamField>
+
+<ParamField body="unit" type="string" required>
+  Unit of measurement.
+</ParamField>
+
+<ParamField body="temporality" type="string" required>
+  `delta`, `cumulative`, or `unspecified`.
+</ParamField>
+
+<ParamField body="isMonotonic" type="boolean" required>
+  Whether the metric is monotonically increasing.
+</ParamField>
+
+```bash
+curl -X POST "https://<your-signoz-host>/api/v2/metrics/http.server.duration/metadata" \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "metricName": "http.server.duration",
+    "description": "Duration of HTTP server requests.",
+    "type": "histogram",
+    "unit": "ms",
+    "temporality": "cumulative",
+    "isMonotonic": false
+  }'
+```
+
+---
+
+## Get metric attributes
+
+`GET /api/v2/metrics/{metric_name}/attributes`
+
+Returns the attribute keys and sample values observed on a metric within the time range.
+
+<ParamField query="start" type="integer">
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField query="end" type="integer">
+  End of the time range in Unix milliseconds.
+</ParamField>
+
+```bash
+curl "https://<your-signoz-host>/api/v2/metrics/http.server.duration/attributes?start=1640995200000&end=1640998800000" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### Response
+
+<ResponseField name="data" type="object">
+  <Expandable title="properties">
+    <ResponseField name="attributes" type="array">
+      Array of attribute objects.
+
+      <Expandable title="attribute object">
+        <ResponseField name="key" type="string">Attribute key name.</ResponseField>
+        <ResponseField name="values" type="array">Sample values observed for this key.</ResponseField>
+        <ResponseField name="valueCount" type="integer">Total number of distinct values.</ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="totalKeys" type="integer">Total number of attribute keys.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## Get metric highlights
+
+`GET /api/v2/metrics/{metric_name}/highlights`
+
+Returns summary statistics for a metric: data points, total time series, active time series, and last received time.
+
+```bash
+curl "https://<your-signoz-host>/api/v2/metrics/system.cpu.utilization/highlights" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "dataPoints": 14400,
+    "lastReceived": 1640998740000,
+    "totalTimeSeries": 8,
+    "activeTimeSeries": 8
+  }
+}
+```
+
+---
+
+## Inspect raw metric data points
+
+`POST /api/v2/metrics/inspect`
+
+Returns raw time-series data for a metric. The time range is limited to 30 minutes.
+
+<ParamField body="metricName" type="string" required>
+  Metric name to inspect.
+</ParamField>
+
+<ParamField body="start" type="integer" required>
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="end" type="integer" required>
+  End of the time range in Unix milliseconds. Must be within 30 minutes of `start`.
+</ParamField>
+
+<ParamField body="filter" type="object">
+  Optional filter to narrow the time series.
+
+  <Expandable title="properties">
+    <ParamField body="expression" type="string">Filter expression, e.g., `host.name = 'web-01'`.</ParamField>
+  </Expandable>
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v2/metrics/inspect \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "metricName": "system.cpu.utilization",
+    "start": 1640995200000,
+    "end": 1640996400000,
+    "filter": {"expression": "host.name = '\''web-01'\''"}
+  }'
+```
+
+---
+
+## Get metrics statistics
+
+`POST /api/v2/metrics/stats`
+
+Returns per-metric sample count and time-series count for the given time range. Useful for identifying high-cardinality metrics.
+
+<ParamField body="start" type="integer" required>
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="end" type="integer" required>
+  End of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="limit" type="integer" required>
+  Maximum number of metrics to return.
+</ParamField>
+
+<ParamField body="offset" type="integer">
+  Number of results to skip.
+</ParamField>
+
+<ParamField body="filter" type="object">
+  Optional filter expression.
+</ParamField>
+
+<ParamField body="orderBy" type="object">
+  Sort order object with `direction` and `key` fields.
+</ParamField>
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v2/metrics/stats \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "limit": 20
+  }'
+```
+
+---
+
+## Query metrics (query range)
+
+`POST /api/v5/query_range`
+
+The primary endpoint for plotting metrics over time or computing scalar aggregates. Set `signal: "metrics"` in the query spec.
+
+### Builder query
+
+Use `type: "builder_query"` with `signal: "metrics"`. The `aggregations` array specifies the metric name and aggregation functions.
+
+<ParamField body="spec.aggregations" type="array">
+  Array of metric aggregation objects.
+
+  <Expandable title="metric aggregation">
+    <ParamField body="metricName" type="string" required>
+      Name of the metric to query.
+    </ParamField>
+
+    <ParamField body="timeAggregation" type="string">
+      Time aggregation function: `latest`, `sum`, `avg`, `min`, `max`, `count`, `count_distinct`, `rate`, or `increase`.
+    </ParamField>
+
+    <ParamField body="spaceAggregation" type="string">
+      Space aggregation function: `sum`, `avg`, `min`, `max`, `count`, `p50`, `p75`, `p90`, `p95`, or `p99`.
+    </ParamField>
+
+    <ParamField body="temporality" type="string">
+      Override metric temporality: `delta`, `cumulative`, or `unspecified`.
+    </ParamField>
+
+    <ParamField body="reduceTo" type="string">
+      For scalar requests: how to reduce the series to a single value. One of `sum`, `count`, `avg`, `min`, `max`, `last`, `median`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Examples
+
+#### Plot p99 latency from a histogram
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "time_series",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "metrics",
+            "aggregations": [
+              {
+                "metricName": "http.server.duration.bucket",
+                "spaceAggregation": "p99"
+              }
+            ],
+            "groupBy": [
+              {"name": "service.name", "fieldContext": "resource"}
+            ],
+            "stepInterval": "60s"
+          }
+        }
+      ]
+    }
+  }'
+```
+
+#### Rate of a counter (requests per second)
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "time_series",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "metrics",
+            "aggregations": [
+              {
+                "metricName": "http.server.duration.count",
+                "timeAggregation": "rate",
+                "spaceAggregation": "sum"
+              }
+            ],
+            "groupBy": [
+              {"name": "service.name", "fieldContext": "resource"}
+            ],
+            "stepInterval": 120
+          }
+        }
+      ]
+    }
+  }'
+```
+
+#### PromQL query
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "time_series",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "promql",
+          "spec": {
+            "name": "request_rate",
+            "query": "sum(rate({\"http.server.duration.count\"}[5m])) by (\"service.name\")",
+            "step": 60
+          }
+        }
+      ]
+    }
+  }'
+```
+
+<Tip>
+SigNoz supports UTF-8 metric names in PromQL. Use double-quoted selectors with curly braces for metric names that contain dots or other special characters.
+</Tip>
+
+---
+
+## Check onboarding status
+
+`GET /api/v2/metrics/onboarding`
+
+Lightweight endpoint that returns whether any non-SigNoz metrics have been received. Useful for checking that your instrumentation is working.
+
+```bash
+curl https://<your-signoz-host>/api/v2/metrics/onboarding \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+```json
+{
+  "status": "success",
+  "data": {"hasMetrics": true}
+}
+```
+
+---
+
+## Get associated alerts and dashboards
+
+Quickly find which alert rules and dashboards reference a given metric.
+
+### Alerts for a metric
+
+`GET /api/v2/metrics/{metric_name}/alerts`
+
+```bash
+curl "https://<your-signoz-host>/api/v2/metrics/http.server.duration/alerts" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### Dashboards for a metric
+
+`GET /api/v2/metrics/{metric_name}/dashboards`
+
+```bash
+curl "https://<your-signoz-host>/api/v2/metrics/http.server.duration/dashboards" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```

@@ -1,0 +1,290 @@
+---
+title: "Log Pipelines"
+description: "Parse, transform, and enrich logs before storage using SigNoz log pipelines — built on the OpenTelemetry Collector processor model."
+---
+
+Log pipelines let you transform log records in-flight before they are written to storage. You can extract structured fields from unstructured text, normalize severity levels, mask sensitive data, and correlate logs with traces — all without changing your application code.
+
+Pipelines are configured through the SigNoz UI and deployed as OpenTelemetry Collector processor configurations. Navigate to **Settings → Pipelines** to manage them.
+
+## How pipelines work
+
+Each pipeline consists of:
+
+1. **A filter** — a query-builder expression that selects which log records the pipeline applies to. Records that do not match the filter pass through unchanged.
+2. **An ordered list of processors (operators)** — each operator transforms the log record in sequence.
+
+When a log record arrives at the Collector, SigNoz evaluates each enabled pipeline's filter in order. The first matching pipeline processes the record; pipelines that do not match are skipped.
+
+<Note>
+  Pipeline changes are deployed to the Collector via OpAMP (Open Agent Management Protocol). After you save a pipeline, SigNoz pushes the updated config to connected Collectors automatically.
+</Note>
+
+## Pipeline processors
+
+### Regex parser
+
+Extracts named capture groups from a string field and writes them as attributes.
+
+```yaml
+# Example: parse an Apache access log line
+type: regex_parser
+parse_from: body
+regex: '^(?P<ip>\S+) \S+ \S+ \[(?P<timestamp>[^\]]+)\] "(?P<method>\S+) (?P<path>\S+) \S+" (?P<status>\d{3}) (?P<bytes>\d+)'
+```
+
+After this operator runs, the log record will have attributes `ip`, `timestamp`, `method`, `path`, `status`, and `bytes`.
+
+### JSON parser
+
+Parses a JSON string from a field and promotes its keys to attributes. Supports flattening nested objects and mapping known keys to standard OTEL fields.
+
+```yaml
+type: json_parser
+parse_from: body
+parse_to: attributes
+
+# Optional: map JSON keys to standard OpenTelemetry fields
+mapping:
+  trace_id: ["traceId", "trace_id"]
+  span_id: ["spanId", "span_id"]
+  severity: ["level", "severity", "log_level"]
+  service: ["service", "serviceName"]
+  body: ["message", "msg"]
+```
+
+<Tip>
+  Enable **flattening** when your JSON contains nested objects you want to promote to top-level attributes. The maximum flattening depth is configurable.
+</Tip>
+
+### Grok parser
+
+Parses fields using Grok patterns, which are named regular expressions similar to those used in Logstash and Elasticsearch.
+
+```yaml
+type: grok_parser
+parse_from: body
+pattern: '%{COMMONAPACHELOG}'
+```
+
+Custom patterns can reference any of the built-in Grok pattern library.
+
+### Trace parser
+
+Extracts OpenTelemetry trace context (`trace_id`, `span_id`, `trace_flags`) from log record fields, enabling log-to-trace correlation in the SigNoz UI.
+
+```yaml
+type: trace_parser
+trace_id:
+  parse_from: attributes.traceId
+span_id:
+  parse_from: attributes.spanId
+trace_flags:
+  parse_from: attributes.flags
+```
+
+Once trace IDs are set, SigNoz links logs to their corresponding traces in the trace detail view.
+
+### Time parser
+
+Parses a timestamp string from an attribute and sets it as the log record's canonical timestamp.
+
+```yaml
+type: time_parser
+parse_from: attributes.timestamp
+layout_type: strptime
+layout: '%Y-%m-%dT%H:%M:%S.%fZ'
+```
+
+Supported layout types:
+
+| Layout type | Description |
+|---|---|
+| `strptime` | C-style format string (e.g. `%Y-%m-%d %H:%M:%S`) |
+| `epoch` | Unix epoch seconds or milliseconds |
+| `gotime` | Go time layout string |
+
+### Severity parser
+
+Maps a string or numeric field to a normalized OpenTelemetry severity level (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`).
+
+```yaml
+type: severity_parser
+parse_from: attributes.log_level
+mapping:
+  error: ["ERROR", "error", "ERR", 50]
+  warn: ["WARN", "warning", "WARNING", 40]
+  info: ["INFO", "info", "INF", 30]
+  debug: ["DEBUG", "debug", "DBG", 20]
+```
+
+### Add attribute
+
+Sets a new attribute on the log record. The value can be a literal string or an expression referencing other attributes.
+
+```yaml
+# Literal value
+type: add
+field: attributes.environment
+value: production
+
+# Expression using another attribute
+type: add
+field: attributes.full_name
+value: 'EXPR(attributes.first_name + " " + attributes.last_name)'
+```
+
+### Remove attribute
+
+Deletes an attribute from the log record. Useful for removing sensitive fields before storage.
+
+```yaml
+type: remove
+field: attributes.password
+```
+
+### Move and copy
+
+`move` renames an attribute; `copy` duplicates it to a new path.
+
+```yaml
+# Rename
+type: move
+from: attributes.http_status
+to: attributes.http.status_code
+
+# Copy
+type: copy
+from: attributes.user_id
+to: resource["user.id"]
+```
+
+## Create a pipeline
+
+<Steps>
+  <Step title="Open Pipelines">
+    Navigate to **Settings → Pipelines** and click **New pipeline**.
+  </Step>
+  <Step title="Name the pipeline">
+    Enter a descriptive name and optional description (e.g. `Parse nginx access logs`).
+  </Step>
+  <Step title="Set the filter">
+    Use the filter builder to scope the pipeline to the logs you want to process. For example:
+
+    - `service.name = nginx`
+    - `resource.k8s.container.name = api-server`
+    - `body contains "ERROR"`
+
+    Leave the filter empty to apply the pipeline to all logs.
+  </Step>
+  <Step title="Add processors">
+    Click **Add processor** and choose a processor type. Configure the fields and click **Add**.
+
+    Add additional processors in the order you want them to run. Processors execute sequentially — the output of one becomes the input of the next.
+  </Step>
+  <Step title="Test the pipeline">
+    Click **Preview** and paste one or more sample log lines. SigNoz runs the pipeline against your samples and shows the transformed output alongside Collector diagnostic logs. Adjust your processors until the output looks correct.
+  </Step>
+  <Step title="Save and deploy">
+    Click **Save**. SigNoz creates a new pipeline version and pushes the updated Collector config to all connected agents. The **Change History** tab records every version with a timestamp.
+  </Step>
+</Steps>
+
+## Pipeline order and priority
+
+Pipelines are evaluated in the order shown in the **Pipelines** list. Use the drag handle to reorder them.
+
+- A log record is processed by **all matching pipelines** in order, not just the first.
+- To stop processing after the first match, add a `remove` operator to delete a field that subsequent pipeline filters depend on.
+- Integration pipelines (automatically added when you install a SigNoz integration) appear in the list and can be reordered or disabled, but not deleted.
+
+<Warning>
+  Reordering pipelines creates a new config version. If your Collector agents are temporarily offline, they will apply the latest version when they reconnect.
+</Warning>
+
+## Testing pipelines
+
+The **Preview** tool lets you validate a pipeline before deploying it to production.
+
+<Steps>
+  <Step title="Click Preview">
+    In the pipeline editor, click **Preview** (available before and after saving).
+  </Step>
+  <Step title="Paste sample logs">
+    Paste raw log lines into the input panel. You can paste multiple lines to test edge cases.
+  </Step>
+  <Step title="Inspect the output">
+    The output panel shows the transformed log record with all attributes. The Collector logs panel shows any parse errors or warnings.
+  </Step>
+</Steps>
+
+## Common use cases
+
+<AccordionGroup>
+  <Accordion title="Extract structured fields from unstructured logs">
+    Use a **Regex parser** or **Grok parser** to extract fields like `http_method`, `status_code`, `response_time`, and `user_agent` from an access log line stored in `body`. Once extracted as attributes, these fields become searchable and filterable in the Logs Explorer.
+
+    ```yaml
+    type: regex_parser
+    parse_from: body
+    regex: '"(?P<method>[A-Z]+) (?P<path>[^\s]+) HTTP/[0-9.]+" (?P<status>[0-9]{3}) (?P<bytes>[0-9]+) (?P<duration>[0-9.]+)'
+    ```
+  </Accordion>
+  <Accordion title="Parse JSON application logs">
+    Many frameworks log JSON blobs to stdout. Use the **JSON parser** to promote all keys to queryable attributes:
+
+    ```yaml
+    type: json_parser
+    parse_from: body
+    parse_to: attributes
+    mapping:
+      severity: ["level"]
+      trace_id: ["traceId"]
+      span_id: ["spanId"]
+      body: ["message"]
+    ```
+  </Accordion>
+  <Accordion title="PII masking">
+    Use the **Regex parser** with named groups to capture and redact sensitive values. Write back a masked version using **Add**:
+
+    ```yaml
+    # Step 1: Extract the email
+    - type: regex_parser
+      parse_from: body
+      regex: 'email=(?P<raw_email>[^\s]+)'
+
+    # Step 2: Replace with masked value
+    - type: add
+      field: attributes.email
+      value: "[REDACTED]"
+
+    # Step 3: Remove the raw captured value
+    - type: remove
+      field: attributes.raw_email
+    ```
+  </Accordion>
+  <Accordion title="Normalize log severity">
+    Different services use different level strings. Use **Severity parser** to map them all to the OpenTelemetry severity model, which powers consistent filtering in the Logs Explorer:
+
+    ```yaml
+    type: severity_parser
+    parse_from: attributes.level
+    mapping:
+      error: ["CRITICAL", "FATAL", "ERROR", "error", "ERR"]
+      warn: ["WARNING", "WARN", "warn"]
+      info: ["INFO", "info", "notice"]
+      debug: ["DEBUG", "debug", "VERBOSE", "verbose"]
+    ```
+  </Accordion>
+  <Accordion title="Correlate logs with traces">
+    If your service writes trace context to log fields (common with structured loggers), use **Trace parser** to set the canonical OpenTelemetry trace context, enabling the **View related traces** button in the Logs Explorer:
+
+    ```yaml
+    type: trace_parser
+    trace_id:
+      parse_from: attributes.trace_id
+    span_id:
+      parse_from: attributes.span_id
+    ```
+  </Accordion>
+</AccordionGroup>

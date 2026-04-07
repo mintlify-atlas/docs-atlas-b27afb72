@@ -1,0 +1,175 @@
+---
+title: "Alerts"
+description: "Set up alert rules on metrics, logs, or traces with threshold conditions and route notifications to Slack, PagerDuty, email, and more."
+keywords: ["alerts", "alert rules", "notification channels", "anomaly detection", "planned downtime", "metrics alerts", "log alerts", "trace alerts"]
+---
+
+Alerts in SigNoz let you get notified when any telemetry signal — metrics, logs, or traces — crosses a threshold or behaves anomalously. You define alert rules that continuously evaluate your data, and SigNoz routes notifications to your chosen channels when an alert fires.
+
+## Alert types
+
+SigNoz supports five alert types:
+
+<CardGroup cols={2}>
+  <Card title="Metrics-based alert" icon="chart-line">
+    Trigger on any metric query — infrastructure metrics, application metrics, or custom metrics. Supports threshold and anomaly detection conditions.
+  </Card>
+  <Card title="Log-based alert" icon="file-lines">
+    Trigger when log volume or a log attribute aggregate crosses a threshold. Useful for error log rate spikes or specific log pattern counts.
+  </Card>
+  <Card title="Trace-based alert" icon="diagram-project">
+    Trigger on span-level aggregates such as p99 latency, error rate, or request count for a specific service or operation.
+  </Card>
+  <Card title="Exceptions-based alert" icon="circle-exclamation">
+    Trigger when exception count crosses a threshold. Scoped to a specific service or exception type.
+  </Card>
+  <Card title="Anomaly detection alert" icon="wand-magic-sparkles">
+    Automatically detect unusual patterns in a metric without specifying a fixed threshold. Uses statistical models to learn normal behavior.
+  </Card>
+</CardGroup>
+
+## Creating an alert rule
+
+<Steps>
+  <Step title="Open Alerts">
+    Click **Alerts** in the left sidebar, then switch to the **Alert Rules** tab.
+  </Step>
+  <Step title="Click New Alert">
+    Click **+ New Alert** in the top-right corner.
+  </Step>
+  <Step title="Select alert type">
+    Choose one of the five alert types. This determines which data source and query options are available.
+  </Step>
+  <Step title="Build the query">
+    Use the query builder (or PromQL for metrics alerts) to define what to measure. For example:
+    - Metrics: `p99 latency of service "checkout"` 
+    - Logs: `count of logs with severity=ERROR in service "payment"` 
+    - Traces: `error rate for operation "POST /orders"`
+  </Step>
+  <Step title="Set the condition">
+    Define when the alert should fire. See [Alert conditions](#alert-conditions-and-thresholds) below.
+  </Step>
+  <Step title="Configure labels and annotations">
+    Add a **severity** label (`warning`, `critical`, etc.) and write an alert summary and description. You can use template variables like `{{$value}}` and `{{$threshold}}` in the message.
+
+    ```
+    Summary: P99 latency is {{$value}}ms, above threshold {{$threshold}}ms
+    Description: Service checkout is experiencing high latency.
+    ```
+  </Step>
+  <Step title="Set notification channels">
+    Select one or more notification channels to route the alert. See [Notification channels](#notification-channels) below.
+  </Step>
+  <Step title="Save the rule">
+    Click **Save**. The alert rule is immediately active and begins evaluating.
+  </Step>
+</Steps>
+
+## Alert conditions and thresholds
+
+The condition section defines when SigNoz fires the alert. You configure three settings:
+
+| Setting | Description |
+|---|---|
+| **Threshold** | The numeric value the query result is compared against |
+| **Operator** | One of: greater than, less than, greater than or equal, less than or equal, equals, not equals |
+| **For (evaluation window)** | How long the condition must be true before the alert fires. Prevents flapping on transient spikes. |
+
+**Match type** controls how SigNoz evaluates multi-series queries (e.g., a query grouped by `service.name`):
+
+- **At least once**: alert fires if any series crosses the threshold
+- **All the time**: alert fires only if the condition holds for the full evaluation window
+- **On average**: alert fires when the average across the window crosses the threshold
+
+### Alert states
+
+An alert rule can be in one of the following states:
+
+| State | Meaning |
+|---|---|
+| `inactive` | Condition is not met |
+| `pending` | Condition is met, but the "For" duration has not elapsed yet |
+| `firing` | Condition has been met for the required duration — notifications are sent |
+| `recovering` | Alert was firing but condition is no longer met (transitional state) |
+| `nodata` | No data is returned by the query |
+| `disabled` | Alert rule has been manually disabled |
+
+## Notification channels
+
+Configure notification channels under **Settings** → **Alert Channels** before creating alert rules.
+
+<AccordionGroup>
+  <Accordion title="Slack">
+    Sends an alert message to a Slack channel via an incoming webhook.
+
+    Required: Slack webhook URL. Optional: channel name override and mention groups (e.g., `@oncall`).
+  </Accordion>
+  <Accordion title="PagerDuty">
+    Creates or resolves a PagerDuty incident when an alert fires or recovers.
+
+    Required: PagerDuty integration key (Events API v2).
+  </Accordion>
+  <Accordion title="OpsGenie">
+    Creates an OpsGenie alert when a rule fires and closes it on recovery.
+
+    Required: OpsGenie API key and region.
+  </Accordion>
+  <Accordion title="Email">
+    Sends an email to one or more recipients. Configure an SMTP server in SigNoz settings first.
+
+    Required: recipient email addresses.
+  </Accordion>
+  <Accordion title="Webhook">
+    Posts a JSON payload to any HTTP endpoint when an alert fires.
+
+    Required: webhook URL. The payload includes alert name, state, labels, and the current value.
+  </Accordion>
+  <Accordion title="MS Teams">
+    Sends an alert card to a Microsoft Teams channel via an incoming webhook connector URL.
+  </Accordion>
+</AccordionGroup>
+
+An alert rule can route to multiple channels simultaneously. Use routing policies (under **Configuration** in the Alerts page) to apply rules about which channels receive which alert labels.
+
+## Alert history
+
+Click any alert rule name to open the **Alert History** view. This shows a timeline of state changes — when the alert fired, how long it lasted, and when it recovered. Use alert history to:
+
+- Measure mean time to detection (MTTD) and mean time to resolution (MTTR)
+- Correlate alert firing times with deployments or infrastructure changes
+- Review past incidents
+
+The **Triggered Alerts** tab on the Alerts list page shows all alerts currently in the `firing` or `pending` state.
+
+## Anomaly detection
+
+<Note>
+Anomaly detection alerts are available on the Enterprise plan.
+</Note>
+
+Anomaly detection alerts fire when a metric deviates from its expected value based on historical patterns, rather than a fixed threshold. This is useful when normal values fluctuate (e.g., request rates that are higher on weekdays than weekends).
+
+Configuration options:
+
+- **Seasonality**: choose `daily`, `weekly`, or `none` to tell the model what periodic pattern to expect
+- **Sensitivity (z-score threshold)**: how many standard deviations away from the predicted value triggers an alert. Default is 3.
+
+## Planned downtime
+
+Use **Planned Downtime** (under **Alerts** → **Configuration**) to suppress alert notifications during scheduled maintenance windows.
+
+<Steps>
+  <Step title="Open Configuration">
+    Click **Alerts** in the sidebar, then switch to the **Configuration** tab.
+  </Step>
+  <Step title="Add a maintenance window">
+    Click **Add Planned Downtime**. Set a name, start time, end time, and select which alert rules to silence.
+  </Step>
+  <Step title="Confirm">
+    Click **Save**. Matching alerts will not send notifications during the window. The rules continue to evaluate, but notifications are suppressed.
+  </Step>
+</Steps>
+
+<Tip>
+Use alert labels (e.g., `team=infrastructure`) to quickly select a group of related alerts when creating a maintenance window.
+</Tip>

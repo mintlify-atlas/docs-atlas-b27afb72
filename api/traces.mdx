@@ -1,0 +1,387 @@
+---
+title: "Traces API"
+description: "Query spans and traces using the SigNoz query builder, trace operators, and ClickHouse SQL."
+---
+
+Trace data is queried through the unified `POST /api/v5/query_range` endpoint. The same endpoint handles logs and metrics; you select the signal type via the `signal` field inside the query spec.
+
+<Note>
+Minimum required role: **VIEWER**
+</Note>
+
+## Query range
+
+`POST /api/v5/query_range`
+
+Executes a composite query over a time range. For traces, set `signal: "traces"` in the query spec. Three request types are available:
+
+| `requestType` | Returns |
+|---------------|---------|
+| `raw` | Individual span records |
+| `time_series` | Aggregated values bucketed over time |
+| `scalar` | A single aggregated value for the entire range |
+
+### Request body
+
+<ParamField body="start" type="integer" required>
+  Start of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="end" type="integer" required>
+  End of the time range in Unix milliseconds.
+</ParamField>
+
+<ParamField body="requestType" type="string" required>
+  One of `raw`, `time_series`, `scalar`, or `trace`.
+</ParamField>
+
+<ParamField body="schemaVersion" type="string" required>
+  Must be `"v1"`.
+</ParamField>
+
+<ParamField body="compositeQuery" type="object" required>
+  Container for one or more query envelopes.
+
+  <Expandable title="properties">
+    <ParamField body="queries" type="array">
+      Array of query envelope objects. Each envelope has a `type` and a `spec`.
+
+      <Expandable title="query envelope">
+        <ParamField body="type" type="string" required>
+          Query type. Use `"builder_query"` for the standard query builder, `"builder_formula"` for formulas, or `"clickhouse_sql"` for raw SQL.
+        </ParamField>
+
+        <ParamField body="spec" type="object" required>
+          The query specification. Fields depend on `type`.
+
+          <Expandable title="builder_query spec (traces)">
+            <ParamField body="name" type="string">
+              Query name, used as a variable in formulas (e.g., `"A"`).
+            </ParamField>
+
+            <ParamField body="signal" type="string" required>
+              Must be `"traces"`.
+            </ParamField>
+
+            <ParamField body="filter" type="object">
+              Filter expression object.
+
+              <Expandable title="properties">
+                <ParamField body="expression" type="string">
+                  Filter expression string. Examples: `service.name = 'frontend'`, `has_error = true`, `duration_nano > 1000000`.
+                </ParamField>
+              </Expandable>
+            </ParamField>
+
+            <ParamField body="aggregations" type="array">
+              List of aggregation expressions. Each item has an `expression` string (e.g., `"count()"`, `"p99(duration_nano)"`) and an optional `alias`.
+            </ParamField>
+
+            <ParamField body="groupBy" type="array">
+              Fields to group results by. Each item specifies a `name` and a `fieldContext` (`"resource"`, `"span"`, `"attribute"`).
+            </ParamField>
+
+            <ParamField body="stepInterval" type="string | number">
+              Aggregation step size as a Go duration string (e.g., `"60s"`, `"5m"`) or a number of seconds. Required for `time_series` requests.
+            </ParamField>
+
+            <ParamField body="selectFields" type="array">
+              Fields to include in `raw` responses. Each item specifies a `name` and `fieldContext`.
+            </ParamField>
+
+            <ParamField body="order" type="array">
+              Sort order. Each item has a `direction` (`"asc"` or `"desc"`) and a `key` object.
+            </ParamField>
+
+            <ParamField body="limit" type="integer">
+              Maximum number of results to return.
+            </ParamField>
+
+            <ParamField body="offset" type="integer">
+              Number of results to skip (for pagination in raw requests).
+            </ParamField>
+          </Expandable>
+        </ParamField>
+      </Expandable>
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Response
+
+<ResponseField name="status" type="string">
+  `"success"` or `"error"`.
+</ResponseField>
+
+<ResponseField name="data" type="object">
+  Query result data.
+
+  <Expandable title="properties">
+    <ResponseField name="results" type="array">
+      Array of result objects. The shape depends on `requestType`:
+
+      - **`raw`** — each item has `queryName`, `rows` (array of `{timestamp, data}` objects), and `nextCursor` for pagination.
+      - **`time_series`** — each item has `queryName` and `aggregations` (array of series with `labels` and `values`).
+      - **`scalar`** — each item has `queryName`, `columns`, and `data` (2D array of values).
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="meta" type="object">
+  Execution statistics.
+
+  <Expandable title="properties">
+    <ResponseField name="bytesScanned" type="integer">Bytes read from storage.</ResponseField>
+    <ResponseField name="rowsScanned" type="integer">Rows examined.</ResponseField>
+    <ResponseField name="durationMs" type="integer">Query execution time in milliseconds.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## Examples
+
+### Fetch raw spans for a service with errors
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "raw",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "traces",
+            "filter": {
+              "expression": "service.name = '\''frontend'\'' AND has_error = true"
+            },
+            "selectFields": [
+              {"name": "name",          "fieldContext": "span"},
+              {"name": "duration_nano", "fieldContext": "span"},
+              {"name": "trace_id",      "fieldContext": "span"},
+              {"name": "span_id",       "fieldContext": "span"}
+            ],
+            "order": [
+              {"direction": "desc", "key": {"name": "timestamp", "fieldContext": "span"}}
+            ],
+            "limit": 50
+          }
+        }
+      ]
+    }
+  }'
+```
+
+### Count spans per service over time
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "time_series",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "traces",
+            "aggregations": [
+              {"expression": "count()", "alias": "span_count"}
+            ],
+            "groupBy": [
+              {"name": "service.name", "fieldContext": "resource"}
+            ],
+            "stepInterval": "60s",
+            "order": [
+              {"direction": "desc", "key": {"name": "span_count"}}
+            ],
+            "limit": 10
+          }
+        }
+      ]
+    }
+  }'
+```
+
+### Calculate error rate using a formula
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "time_series",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "traces",
+            "aggregations": [{"expression": "countIf(has_error = true)"}],
+            "groupBy": [{"name": "service.name", "fieldContext": "resource"}],
+            "stepInterval": "60s"
+          }
+        },
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "B",
+            "signal": "traces",
+            "aggregations": [{"expression": "count()"}],
+            "groupBy": [{"name": "service.name", "fieldContext": "resource"}],
+            "stepInterval": "60s"
+          }
+        },
+        {
+          "type": "builder_formula",
+          "spec": {
+            "name": "error_rate",
+            "expression": "A / B * 100"
+          }
+        }
+      ]
+    }
+  }'
+```
+
+### Query with ClickHouse SQL
+
+You can issue raw ClickHouse SQL for advanced use cases. Use the built-in `$start_timestamp`, `$end_timestamp`, `$start_datetime`, `$end_datetime`, and `$start_timestamp_nano` / `$end_timestamp_nano` macros.
+
+```bash
+curl -X POST https://<your-signoz-host>/api/v5/query_range \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "scalar",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "clickhouse_sql",
+          "spec": {
+            "name": "total_spans",
+            "query": "WITH __resource_filter AS ( SELECT fingerprint FROM signoz_traces.distributed_traces_v3_resource WHERE seen_at_ts_bucket_start >= $start_timestamp - 1800 AND seen_at_ts_bucket_start <= $end_timestamp ) SELECT count() AS value FROM signoz_traces.distributed_signoz_index_v3 WHERE resource_fingerprint GLOBAL IN (SELECT fingerprint FROM __resource_filter) AND timestamp >= $start_datetime AND timestamp <= $end_datetime AND ts_bucket_start >= $start_timestamp - 1800 AND ts_bucket_start <= $end_timestamp"
+          }
+        }
+      ]
+    }
+  }'
+```
+
+---
+
+## Export raw trace data
+
+`POST /api/v1/export_raw_data`
+
+Exports raw span records as CSV or JSONL. Accepts the same request body as `/api/v5/query_range`.
+
+<ParamField query="format" type="string" default="csv">
+  Output format. One of `csv` or `jsonl`.
+</ParamField>
+
+```bash
+curl -X POST "https://<your-signoz-host>/api/v1/export_raw_data?format=jsonl" \
+  -H "SigNoz-Api-Key: <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start": 1640995200000,
+    "end": 1640998800000,
+    "requestType": "raw",
+    "schemaVersion": "v1",
+    "compositeQuery": {
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "traces",
+            "filter": {"expression": "service.name = '\''checkout'\''"},
+            "selectFields": [
+              {"name": "trace_id",      "fieldContext": "span"},
+              {"name": "span_id",       "fieldContext": "span"},
+              {"name": "name",          "fieldContext": "span"},
+              {"name": "duration_nano", "fieldContext": "span"}
+            ],
+            "limit": 1000
+          }
+        }
+      ]
+    }
+  }' --output traces.jsonl
+```
+
+---
+
+## Discover filterable fields
+
+Use the fields endpoints to discover which attributes are available on your trace data.
+
+### List field keys
+
+`GET /api/v1/fields/keys`
+
+<ParamField query="signal" type="string">
+  Filter by signal. Use `"traces"` to return trace-specific fields.
+</ParamField>
+
+<ParamField query="fieldContext" type="string">
+  Filter by context: `span`, `resource`, or `attribute`.
+</ParamField>
+
+<ParamField query="searchText" type="string">
+  Text filter on field names.
+</ParamField>
+
+<ParamField query="startUnixMilli" type="integer">
+  Start of time range for field discovery (Unix milliseconds).
+</ParamField>
+
+<ParamField query="endUnixMilli" type="integer">
+  End of time range for field discovery (Unix milliseconds).
+</ParamField>
+
+```bash
+curl "https://<your-signoz-host>/api/v1/fields/keys?signal=traces&fieldContext=resource" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```
+
+### List field values
+
+`GET /api/v1/fields/values`
+
+<ParamField query="name" type="string" required>
+  The field name to fetch values for.
+</ParamField>
+
+<ParamField query="signal" type="string">
+  `"traces"` for trace data.
+</ParamField>
+
+<ParamField query="searchText" type="string">
+  Text filter on values.
+</ParamField>
+
+```bash
+curl "https://<your-signoz-host>/api/v1/fields/values?signal=traces&name=service.name" \
+  -H "SigNoz-Api-Key: <your-api-key>"
+```

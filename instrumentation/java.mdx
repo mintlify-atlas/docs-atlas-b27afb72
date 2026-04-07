@@ -1,0 +1,300 @@
+---
+title: "Instrument Java"
+description: "Add OpenTelemetry tracing to a Java application using the Java agent or SDK, and send data to SigNoz."
+---
+
+This guide covers two approaches for instrumenting Java applications with OpenTelemetry:
+
+- **Java agent** (recommended) — a single JAR file and one JVM flag instruments your entire application with no code changes.
+- **SDK-based manual instrumentation** — use the OpenTelemetry Java SDK API directly for full programmatic control.
+
+## Prerequisites
+
+- Java 8 or later (Java 11+ recommended)
+- A running SigNoz instance — see [Self-Hosting with Docker](/self-hosting/docker) or use [SigNoz Cloud](https://signoz.io/teams/)
+
+## Java agent (recommended)
+
+The OpenTelemetry Java agent auto-instruments over 100 libraries including Spring, Hibernate, JDBC, gRPC, Kafka, and more — without any code changes.
+
+### Step 1: Download the Java agent
+
+Download the latest `opentelemetry-javaagent.jar` from the [OpenTelemetry Java releases](https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases):
+
+```bash
+curl -L -o opentelemetry-javaagent.jar \
+  https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar
+```
+
+<Note>
+  Pin the agent version in production. Check the [releases page](https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases) for the latest stable version and replace `latest` with a specific version tag.
+</Note>
+
+### Step 2: Run your application with the agent
+
+Add the `-javaagent` flag to your JVM startup command:
+
+```bash
+java -javaagent:/path/to/opentelemetry-javaagent.jar \
+     -Dotel.service.name=my-java-service \
+     -Dotel.exporter.otlp.endpoint=http://localhost:4317 \
+     -Dotel.exporter.otlp.protocol=grpc \
+     -jar myapp.jar
+```
+
+You can also use environment variables instead of system properties:
+
+```bash
+export OTEL_SERVICE_NAME="my-java-service"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4317"
+export OTEL_EXPORTER_OTLP_PROTOCOL="grpc"
+
+java -javaagent:/path/to/opentelemetry-javaagent.jar -jar myapp.jar
+```
+
+### Spring Boot example
+
+For a Spring Boot application packaged as a fat JAR:
+
+```bash
+java -javaagent:/path/to/opentelemetry-javaagent.jar \
+     -Dotel.service.name=my-spring-service \
+     -Dotel.exporter.otlp.endpoint=http://localhost:4317 \
+     -Dotel.exporter.otlp.protocol=grpc \
+     -Dotel.resource.attributes=deployment.environment=production,service.version=1.0.0 \
+     -jar target/my-spring-app.jar
+```
+
+For Spring Boot with an embedded server (e.g., Tomcat, Jetty), the agent instruments all incoming HTTP requests, outgoing HTTP calls via `RestTemplate` or `WebClient`, JDBC, Redis, and more automatically.
+
+### Docker example
+
+In a `Dockerfile`, copy the agent and pass the JVM flag via `JAVA_TOOL_OPTIONS`:
+
+```dockerfile Dockerfile
+FROM eclipse-temurin:17-jre
+
+WORKDIR /app
+
+# Copy the agent
+COPY opentelemetry-javaagent.jar /app/opentelemetry-javaagent.jar
+COPY target/myapp.jar /app/myapp.jar
+
+ENV JAVA_TOOL_OPTIONS="-javaagent:/app/opentelemetry-javaagent.jar"
+ENV OTEL_SERVICE_NAME="my-java-service"
+ENV OTEL_EXPORTER_OTLP_ENDPOINT="http://signoz-otel-collector:4317"
+
+CMD ["java", "-jar", "/app/myapp.jar"]
+```
+
+<Tip>
+  `JAVA_TOOL_OPTIONS` is picked up automatically by the JVM — you do not need to modify the `CMD` or `ENTRYPOINT`.
+</Tip>
+
+## SDK-based manual instrumentation
+
+Use the OpenTelemetry SDK directly when you need fine-grained control, are running in an environment where attaching a Java agent is not possible, or want to add custom spans alongside auto-instrumentation.
+
+### Step 1: Add dependencies
+
+<Tabs>
+  <Tab title="Maven">
+    ```xml pom.xml
+    <dependencyManagement>
+      <dependencies>
+        <dependency>
+          <groupId>io.opentelemetry</groupId>
+          <artifactId>opentelemetry-bom</artifactId>
+          <version>1.34.1</version>
+          <type>pom</type>
+          <scope>import</scope>
+        </dependency>
+      </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-api</artifactId>
+      </dependency>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-sdk</artifactId>
+      </dependency>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-exporter-otlp</artifactId>
+      </dependency>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-sdk-extension-autoconfigure</artifactId>
+      </dependency>
+    </dependencies>
+    ```
+  </Tab>
+  <Tab title="Gradle">
+    ```groovy build.gradle
+    implementation platform('io.opentelemetry:opentelemetry-bom:1.34.1')
+    implementation 'io.opentelemetry:opentelemetry-api'
+    implementation 'io.opentelemetry:opentelemetry-sdk'
+    implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
+    implementation 'io.opentelemetry:opentelemetry-sdk-extension-autoconfigure'
+    ```
+  </Tab>
+</Tabs>
+
+### Step 2: Initialize the SDK
+
+```java TracingConfig.java
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
+import io.opentelemetry.context.propagation.ContextPropagators;
+import io.opentelemetry.exporter.otlp.trace.OtlpGrpcSpanExporter;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import io.opentelemetry.semconv.resource.attributes.ResourceAttributes;
+
+public class TracingConfig {
+
+    public static OpenTelemetry initOpenTelemetry() {
+        Resource resource = Resource.getDefault()
+            .merge(Resource.create(Attributes.of(
+                ResourceAttributes.SERVICE_NAME,
+                System.getenv().getOrDefault("OTEL_SERVICE_NAME", "my-java-service")
+            )));
+
+        OtlpGrpcSpanExporter spanExporter = OtlpGrpcSpanExporter.builder()
+            .setEndpoint(System.getenv().getOrDefault(
+                "OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"))
+            .build();
+
+        SdkTracerProvider tracerProvider = SdkTracerProvider.builder()
+            .addSpanProcessor(BatchSpanProcessor.builder(spanExporter).build())
+            .setResource(resource)
+            .build();
+
+        OpenTelemetrySdk openTelemetry = OpenTelemetrySdk.builder()
+            .setTracerProvider(tracerProvider)
+            .setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
+            .buildAndRegisterGlobal();
+
+        // Register shutdown hook
+        Runtime.getRuntime().addShutdownHook(new Thread(tracerProvider::close));
+
+        return openTelemetry;
+    }
+}
+```
+
+In your `main` method or Spring Boot application class:
+
+```java Application.java
+public class Application {
+    public static void main(String[] args) {
+        // Initialize tracing before starting the application
+        OpenTelemetry openTelemetry = TracingConfig.initOpenTelemetry();
+        // ... start your application
+    }
+}
+```
+
+### Manual span creation
+
+```java OrderService.java
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Scope;
+
+public class OrderService {
+
+    private static final Tracer tracer =
+        GlobalOpenTelemetry.getTracer("com.example.OrderService");
+
+    public Order processOrder(String orderId) {
+        Span span = tracer.spanBuilder("processOrder").startSpan();
+
+        try (Scope scope = span.makeCurrent()) {
+            span.setAttribute("order.id", orderId);
+            span.setAttribute("order.source", "web");
+
+            Order order = fetchOrder(orderId);
+            validateAndCharge(order);
+
+            span.setAttribute("order.status", order.getStatus());
+            return order;
+
+        } catch (Exception e) {
+            span.recordException(e);
+            span.setStatus(StatusCode.ERROR, e.getMessage());
+            throw e;
+        } finally {
+            span.end();
+        }
+    }
+
+    private void validateAndCharge(Order order) {
+        Span childSpan = tracer.spanBuilder("validateAndCharge")
+            .startSpan();
+        try (Scope scope = childSpan.makeCurrent()) {
+            childSpan.setAttribute("order.id", order.getId());
+            // ... business logic
+        } finally {
+            childSpan.end();
+        }
+    }
+}
+```
+
+### Spring Boot auto-configuration
+
+If you are using the Java agent alongside Spring Boot, or just want SDK auto-configuration, add the `opentelemetry-spring-boot-starter` for automatic bean setup:
+
+```xml pom.xml
+<dependency>
+  <groupId>io.opentelemetry.instrumentation</groupId>
+  <artifactId>opentelemetry-spring-boot-starter</artifactId>
+  <version>2.1.0-alpha</version>
+</dependency>
+```
+
+Then configure via `application.properties`:
+
+```properties application.properties
+otel.service.name=my-spring-service
+otel.exporter.otlp.endpoint=http://localhost:4317
+otel.exporter.otlp.protocol=grpc
+otel.resource.attributes=deployment.environment=production
+```
+
+## Verify data in SigNoz
+
+<Steps>
+  <Step title="Start your application">
+    Launch with the Java agent flag or after calling `TracingConfig.initOpenTelemetry()`.
+  </Step>
+  <Step title="Generate traffic">
+    Make a few HTTP requests or trigger the code paths you want to trace.
+  </Step>
+  <Step title="Open SigNoz UI">
+    Navigate to **Services**. Your service name should appear within a minute.
+  </Step>
+  <Step title="Explore traces">
+    Select your service and go to **Traces** to see the full trace tree with spans and attributes.
+  </Step>
+</Steps>
+
+## Summary of configuration options
+
+| System property | Environment variable | Description | Default |
+|-----------------|---------------------|-------------|---------|
+| `otel.service.name` | `OTEL_SERVICE_NAME` | Service name in SigNoz | `unknown_service:java` |
+| `otel.exporter.otlp.endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP endpoint | `http://localhost:4317` |
+| `otel.exporter.otlp.protocol` | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` or `http/protobuf` | `grpc` |
+| `otel.resource.attributes` | `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes | — |
+| `otel.traces.sampler` | `OTEL_TRACES_SAMPLER` | Sampling strategy | `parentbased_always_on` |
+| `otel.javaagent.debug` | `OTEL_JAVAAGENT_DEBUG` | Enable verbose agent logging | `false` |
